@@ -370,6 +370,13 @@ function messagesOf(body) {
       if (m.action.target && m.action.emoji) out.push({ group, text: '', kind: null, media: null, sender: String(m.from || ''), senderName: String(m.from_name || ''), id: m.id || null, reaction: { messageId: String(m.action.target), emoji: String(m.action.emoji) } });
       continue;
     }
+    // A MESSAGE DELETED FOR EVERYONE (founder, 7 Dec, Anil Trading Impex review: Anil deleted "ye chahiye" while the bot
+    // waited for the rest of his messages, and the bot still answered it). Whapi: type "action", action { type: "delete",
+    // target }. The wait drops it (wa/relayPoller); once answered, nothing is taken back.
+    if (type === 'action' && m.action && m.action.type === 'delete') {
+      if (m.action.target) out.push({ group, text: '', kind: null, media: null, sender: String(m.from || ''), senderName: String(m.from_name || ''), id: m.id || null, deleted: String(m.action.target) });
+      continue;
+    }
     // A VOICE NOTE IS HEARD (founder, 3 Nov, Kalra Motors: "only avaialbale order ka daalo" by
     // voice reached the dashboard's log and never the bot). Read as one in a 1:1 chat is.
     const isVoice = type === 'voice' || type === 'ptt' || type === 'audio';
@@ -509,7 +516,7 @@ async function sendFile(group, buffer, mime, filename, caption, kind = 'document
   // opts.quoted: the message this file answers, however old. Whapi may refuse an old one: then plain.
   const quoted = opts.plain ? null : opts.quoted || quotedFor(to);
   if (quoted) body.quoted = quoted;
-  const plainAgain = () => sendFile(group, buffer, mime, filename, caption, kind, { plain: true, mentions: opts.mentions });
+  const plainAgain = () => sendFile(group, buffer, mime, filename, caption, kind, { plain: true, mentions: opts.mentions, strict: opts.strict });
   if (type === 'document' && filename) body.filename = String(filename);
   try {
     const res = await fetch(`${s.url}/messages/${type}`, {
@@ -523,14 +530,14 @@ async function sendFile(group, buffer, mime, filename, caption, kind = 'document
       store.log('whapi', `${type} to group ${to} refused (HTTP ${res.status}): ${JSON.stringify(data).slice(0, 200)}`);
       if (opts.quoted) return plainAgain();
       refused(res.status, data);
-      return caption ? reply(group, caption) : null; // the words at least
+      return caption && !opts.strict ? reply(group, caption) : null; // the words at least, unless the file or nothing
     }
     store.log('whapi', `${type} posted to group ${to}: ${filename || m} (${Math.round(buffer.length / 1024)} KB)`);
     return (data.message && data.message.id) || 'wag-' + Date.now();
   } catch (e) {
     store.log('whapi', `${type} to group ${to} failed: ` + String((e && e.message) || e).slice(0, 120));
     if (opts.quoted) return plainAgain();
-    return caption ? reply(group, caption) : null;
+    return caption && !opts.strict ? reply(group, caption) : null;
   }
 }
 

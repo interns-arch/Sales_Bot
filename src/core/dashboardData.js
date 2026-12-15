@@ -929,10 +929,12 @@ async function portalDiscounts(list) {
 }
 
 const accounts = new Map(); // ten digits -> { at, rows }
-async function accountOf(ten, find) {
+// since: a "not found" from before this time is not kept — the account may have been made since (approvedAt).
+async function accountOf(ten, find, since = null) {
   const hit = accounts.get(ten);
   const age = hit && hit.rows && hit.rows.length ? 24 * 60 * 60 * 1000 : 30 * 60 * 1000;
-  if (hit && Date.now() - hit.at < age) return hit.rows;
+  const staleMiss = hit && !(hit.rows && hit.rows.length) && since && hit.at < new Date(since).getTime();
+  if (hit && Date.now() - hit.at < age && !staleMiss) return hit.rows;
   const rows = await find();
   accounts.set(ten, { at: Date.now(), rows: rows || [] });
   if (accounts.size > 3000) accounts.delete(accounts.keys().next().value);
@@ -949,7 +951,10 @@ async function portalCustomers(list) {
     if (ten.length !== 10) return;
     // FOUND ONCE, KNOWN FOR A DAY (founder, 14 Nov; 2 portal calls per customer every 5 minutes while the dashboard was
     // open): an account on the portal does not move; one not found yet is looked for again every 30 minutes.
-    const rows = await accountOf(ten, () => so.findByKey({ phone: '91' + ten }));
+    // LOOKED UP BEFORE IT WAS MADE (founder, 11 Dec: DECORA CAR ACCESSORIES and SAAJAN CAR DECORATOR, both "NOT found
+    // on portal" — the miss cached while they waited for approval; the accounts were made at 16:03, ids 8986, 8985).
+    // An approved request's number is looked for again if the last miss was before the approval.
+    const rows = await accountOf(ten, () => so.findByKey({ phone: '91' + ten }), c.status === 'created' ? c.decidedAt : null);
     const r = (rows || [])[0] || null;
     c.portal = r ? { account: r.id, name: r.name || null, gst: r.gst_no || null, dealer: r.home_branch_dealer_id || null, accounts: rows.length } : { account: null };
     c.portalStatus = r ? 'on portal' : c.status === 'created' ? 'NOT found on portal' : 'not on portal yet';
@@ -1118,4 +1123,4 @@ function build(archived = []) {
   };
 }
 
-module.exports = { liveCached, build, buildLive, _placedByOf: placedByOf, _lossLabel: lossLabel };
+module.exports = { liveCached, build, buildLive, _placedByOf: placedByOf, _lossLabel: lossLabel, _portalCustomers: portalCustomers };

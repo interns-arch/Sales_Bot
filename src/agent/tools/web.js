@@ -198,6 +198,7 @@ async function askGoogle(query, image, opts = {}) {
       body: JSON.stringify({
         contents: [{ role: 'user', parts }],
         tools: [{ google_search: {} }],
+        generationConfig: { temperature: 0 },
       }),
       signal: AbortSignal.timeout(config.agent.webSearchTimeoutMs),
     });

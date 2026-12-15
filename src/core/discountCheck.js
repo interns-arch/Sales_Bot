@@ -23,12 +23,10 @@ async function checkRule(input, { row, dealer, bot }) {
   if (!target) return { ok: false, why: 'no brand or part number' };
   const d = { kind: input.kind === 'brand' ? 'brand' : 'part' };
   if (d.kind === 'brand') {
-    const brands = await portal.listBrands(target).catch(() => []);
-    const exact = brands.find((b) => String(b).toLowerCase() === target.toLowerCase());
-    const pick = exact || (brands.length === 1 ? brands[0] : null);
-    if (!pick && brands.length > 1) return { ok: false, why: `"${target}" matches several brands on the portal: ${brands.slice(0, 6).join(' / ')}`, needsChoice: 'brand', options: brands.slice(0, 8) };
-    if (!pick) return { ok: false, why: `"${target}" is not a brand on the portal` };
-    d.target = pick;
+    const f = await findBrand(target);
+    if (f.options) return { ok: false, why: `"${target}" matches several brands on the portal: ${f.options.slice(0, 6).join(' / ')}`, needsChoice: 'brand', options: f.options.slice(0, 8) };
+    if (!f.pick) return { ok: false, why: `"${target}" is not a brand on the portal${f.near && f.near.length ? ' — did you mean ' + f.near.slice(0, 4).join(' / ') + '?' : ''}`, options: f.near };
+    d.target = f.pick;
   } else {
     const [line] = await require('./availability').resolve([{ item: target, qty: 1 }]).catch(() => []);
     if (!line || line.source === 'unidentified' || line.source === 'unknown') return { ok: false, why: `${target} is not on the portal` };
@@ -64,9 +62,35 @@ async function checkRule(input, { row, dealer, bot }) {
   d.ruleName = discountSetup.ruleName(row.name, d.target, d.value);
 
   // A rule for the same thing already on the portal: this changes it.
-  const existing = bot && bot.conflictingRule ? await bot.conflictingRule({ rule: { kind: d.kind, target: d.target }, dealerId: dealer.dealerId }).catch(() => null) : null;
+  // Only a rule still in force (not rejected, not ended) — an ended one is not changed but a new rule made beside it.
+  const existing = bot && bot.conflictingRule ? await bot.conflictingRule({ rule: { kind: d.kind, target: d.target }, dealerId: dealer.dealerId }, { current: true }).catch(() => null) : null;
   const change = existing ? { ruleId: existing.rule_id || existing.id, oldValue: Number(existing.discount_value) } : null;
+  if (change && change.oldValue === Number(d.value) && String(existing.discount_mode || 'PERCENT').toUpperCase() === 'PERCENT') return { ok: false, why: `already ${d.value}% — nothing to change` };
   return { ok: true, d, change };
 }
 
-module.exports = { checkRule };
+// THE BRAND AS THE PORTAL WRITES IT. -> { pick } | { options: several } | { near: [maybe] }.
+// One word of what was said being exactly a brand counts (11 Dec, live, Ronak by voice: "Sati Hi-Q pe 30%" — HI-Q);
+// nothing near is ever taken on its own, only offered ("did you mean").
+async function findBrand(target) {
+  const portal = require('../integrations/dealerPortal');
+  const norm = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const said = String(target || '').trim();
+  const brands = await portal.listBrands(said).catch(() => []);
+  const exact = brands.find((b) => norm(b) === norm(said));
+  if (exact) return { pick: exact };
+  if (brands.length === 1) return { pick: brands[0] };
+  if (brands.length > 1) return { options: brands };
+  const words = said.split(/\s+/).filter((w) => norm(w).length >= 2);
+  if (words.length < 2) return { near: [] };
+  const hits = new Set();
+  const near = new Set();
+  for (const w of words) {
+    const found = await portal.listBrands(w).catch(() => []);
+    for (const b of found) (norm(b) === norm(w) ? hits : near).add(b);
+  }
+  if (hits.size === 1) return { pick: [...hits][0] };
+  return { near: [...hits, ...near].slice(0, 6) };
+}
+
+module.exports = { checkRule, findBrand };

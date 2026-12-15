@@ -139,7 +139,10 @@ async function attempt(bot, job, n) {
     const id = await bot.transport.sendDocument(to, pdf, filename, 'application/pdf', caption);
     trying.delete(key);
     if (!id) {
-      store.log('invoice-group', `order ${so}: the group refused the bill — not posted`);
+      store.log('invoice-group', `order ${so}: the group refused the bill — kept to post when the group number works`);
+      // Sent again by core/groupRetry (14 Dec); the order's details are read again then.
+      const { order, ...keep } = job;
+      require('./groupRetry').add('inv:' + key, 'invoice', { job: keep }, `order ${so}: bill ${ev.invoice_no || ''} to the Sales Invoice group`);
       return false;
     }
     sent.set(key, Date.now());
@@ -152,5 +155,12 @@ async function attempt(bot, job, n) {
     return false;
   }
 }
+
+// A bill the group refused (core/groupRetry): sent once the number works again; one already posted is done.
+require('./groupRetry').handle('invoice', async (bot, { job }) => {
+  if (sent.get(job.key) || trying.has(job.key)) return true;
+  trying.add(job.key);
+  return attempt(bot, { ...job, order: null }, RETRY_MS.length);
+});
 
 module.exports = { onEvent, captionFor, groupId, _sent: sent, _trying: trying };

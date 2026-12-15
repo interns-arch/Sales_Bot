@@ -87,6 +87,12 @@ function asAdmin(by, fn) {
 function asCollection(fn) {
   return adminCtx.run({ by: 'collection', collection: true }, fn);
 }
+// ORDER DOCUMENTS ARE NOT TAKEN OVER EITHER (founder, 7 Dec: "is bot send bill, so, delivered msg with sign bill if
+// group is on takeover?" -> "Yes, let them go"): the SO, the bill and the delivered message with the signed bill pass,
+// as collection does — not an admin's send, so what the customer is waiting on stays pending.
+function asOrderDocs(fn) {
+  return adminCtx.run({ by: 'order documents', collection: true }, fn);
+}
 
 // The message as plain data, to keep in state.json: no media bytes, no
 // functions — enough to be answered after a restart, as words.
@@ -477,4 +483,4 @@ function list() {
     .map(([k]) => ({ chat: k, ...view(k) }));
 }
 
-module.exports = { remindForgotten, tick, start, isGroup, key, active, blocks, asAdmin, asCollection, unhold, adminName, holdIncoming, noteOutgoing, set, handBack, isAckOnly, onBoot, view, list, _ackByList: ackByList, _reset: () => (lastIn.clear(), lastOutAt.clear(), media.clear(), (store.load().takeover = {})) };
+module.exports = { remindForgotten, tick, start, isGroup, key, active, blocks, asAdmin, asCollection, asOrderDocs, unhold, adminName, holdIncoming, noteOutgoing, set, handBack, isAckOnly, onBoot, view, list, _ackByList: ackByList, _reset: () => (lastIn.clear(), lastOutAt.clear(), media.clear(), (store.load().takeover = {})) };

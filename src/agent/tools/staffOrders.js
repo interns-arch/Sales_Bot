@@ -136,7 +136,7 @@ async function openRow(row, last, config, { learn = true } = {}) {
     let card = null;
     if (!inTheirGroup) {
       try {
-        card = await salesOrder.customerCard(row, t(chatId), { viewer: (cfgOf(config) || {}).phone });
+        card = await salesOrder.customerCard(row, t(chatId), { viewer: (cfgOf(config) || {}).phone, chatId });
       } catch (_) {
         card = null;
       }
@@ -283,6 +283,41 @@ function chosenLongAgo(chatId) {
   return Date.now() - Math.max(chosenAt, touchedAt) > STALE_MS;
 }
 
+// A CATALOGUE NUMBER WITH SPACES IN IT, AS THEY WROTE IT (founder, 7 Dec; live, Amit Kumar, Shreem
+// Automobiles: "CT002 THROTTLE BODY 500ML 25pcs" went in as CT002, the 150 ml can, three times — the
+// agent passed only the first word). When their own line holds a longer number that the catalogue has
+// whole (core/parts exactNumbers), that number is used. A quantity is never part of it: "CT00335 1"
+// must not become CT003351, another oil.
+const isQtyWord = (w) => /^\d+(pcs?|pc|pieces?|nos?|qty)?$/i.test(w);
+async function wholeNumbersAsWritten(items, body) {
+  const list = items || [];
+  const norm = require('../../core/parts/parse').normPartNo;
+  const lines = String(body || '').split('\n').map((l) => l.trim().split(/\s+/).filter(Boolean));
+  const longer = new Map(); // item index -> the longer spellings on their line, longest first
+  list.forEach((it, i) => {
+    const want = norm(it && it.partNumber);
+    if (want.length < 3) return;
+    const texts = [];
+    for (const words of lines) {
+      const at = words.findIndex((w) => norm(w) === want);
+      if (at < 0) continue;
+      let end = at + 1;
+      while (end < words.length && !isQtyWord(words[end])) end++;
+      for (let e = end; e > at + 1; e--) texts.push(words.slice(at, e).join(' '));
+    }
+    if (texts.length) longer.set(i, texts);
+  });
+  if (!longer.size) return list;
+  const known = await require('../../core/parts').exactNumbers([...longer.values()].flat()).catch(() => null);
+  if (!known || !known.size) return list;
+  return list.map((it, i) => {
+    const whole = (longer.get(i) || []).map((t) => known.get(norm(t))).find(Boolean);
+    if (!whole || norm(whole) === norm(it.partNumber)) return it;
+    store.log('staff-tools', `"${it.partNumber}" is "${whole}" as they wrote it — the whole catalogue number used`);
+    return { ...it, partNumber: whole };
+  });
+}
+
 // A LIST GOES THROUGH take_list, WHATEVER TOOL THE AGENT REACHED FOR (founder, 4 Nov; live,
 // Bhupendra: 8 lines taken line by line, the horn known but never added, and the reply said
 // Prateek Sir had it). add_to_order and ask_a_person hand such a message back once, to be sent
@@ -367,6 +402,7 @@ async function incompleteNumbers(c, customer, items, result) {
 const addToOrder = tool(
   async (input, config) => {
     const c = cfgOf(config);
+    input = { ...(input || {}), items: await wholeNumbersAsWritten((input || {}).items, (c.message || {}).body) };
     const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
     if (customer && !input.forThisCustomer) {
       if (chosenLongAgo(c.chatId)) {
@@ -918,7 +954,7 @@ const placeOrder = tool(
         placed: false,
         draftSent: d.sent,
         draftLines: d.lines.length,
-        formSays: d.sent ? cartDraft.TEXT.draftAbove : d.lines.map((l, i) => `${i + 1}. ${l.partNo} × ${l.qty}`).join('\n') + '\n\n' + cartDraft.TEXT.draft(d.again),
+        formSays: d.sent ? cartDraft.TEXT.draftAbove : d.lines.map((l, i) => `${i + 1}. ${l.partNo} × ${l.qty}`).join('\n') + '\n\n' + cartDraft.TEXT.inWords(d.again),
         note: 'NOTHING is punched yet — this is only the draft. Send formSays exactly. Their "haan" → place_order answer "yes" (punches and confirms); "nahi" → place_order answer "no"; "cancel" → answer "cancel".',
       });
     }
@@ -1372,11 +1408,12 @@ const newAccount = tool(
 // answerDiscount) asks them one by one; this tool drives it and hands back
 // its words, which go to the agent as they are.
 const discountSetupTool = tool(
-  async ({ action, answer }, config) => {
+  async ({ action, answer, kind, target, percent, salePrice, duration, rules, which, remove, minQty }, config) => {
     const c = cfgOf(config);
     const bot = c.bot;
     const chatId = chatOf(config);
     if (!chatId || !bot) return JSON.stringify({ error: 'no chat to set a discount in' });
+    if (action === 'answer' && target && !kind) kind = /\d/.test(String(target)) ? 'part' : 'brand';
     const ds = require('../../core/discountSetup');
     if (action === 'cancel') {
       ds.cancel(chatId);
@@ -1394,6 +1431,50 @@ const discountSetupTool = tool(
     const m = { ...(c.message || {}), chatId, from: c.phone, _capture: (x) => said.push(String(x)), _viaTool: true, _said: String((c.message && c.message.body) || '') };
     const tt = t(chatId);
     const open = ds.get(chatId);
+    // EVERYTHING IN A REPLY TO THE OPEN FORM (founder, 15 Dec, GOODWILL MOTORS: "discount set krna hai", then
+    // "*CT5W30SS50L* es item ko 13000 main sale krna hia 30 days ke liye" — the form took the part and asked % or ₹,
+    // the rate and so on again): a new rule's form, not yet at its card, answered with the brand/part AND a % or ₹
+    // price is taken as one message — the card at once, as "quick".
+    const EARLY = ['type', 'target', 'price', 'valueMode', 'saleRate', 'value'];
+    const priced = (x) => x && (Number(x.percent) > 0 || Number(x.salePrice) > 0);
+    // Only the price (and maybe how long) in the reply, the part or brand already on the form ("13000 rs 30 din" to
+    // "% ya ₹?"): that part or brand.
+    if (action === 'answer' && open && !open.bulk && EARLY.includes(open.step) && !target && !(rules && rules.length) && priced({ percent, salePrice }) && open.draft && open.draft.target) {
+      target = open.draft.target;
+      kind = kind || open.draft.kind;
+    }
+    if (action === 'answer' && open && !open.bulk && EARLY.includes(open.step) && ((target && priced({ percent, salePrice })) || (rules && rules.length && rules.every(priced)))) {
+      store.log('staff-tools', `${chatId}: discount_setup answer at "${open.step}" carries ${rules && rules.length ? rules.length + ' rules' : target} with a price — taken as quick`);
+      action = 'quick';
+    }
+    // ONE MESSAGE (founder, 11 Dec): "maruti pe 10% set kardo" for the chosen customer -> the confirmation card at once.
+    if (action === 'quick') {
+      const row = chosenRow(config);
+      if (!row) return NOT_CHOSEN;
+      if (open) ds.cancel(chatId);
+      const r = await bot.quickDiscount(m, row, { kind, target, percent, salePrice, duration, rules }, capture, tt);
+      store.log('staff-tools', `${chatId}: discount_setup quick ${rules && rules.length ? rules.length + ' rules' : kind + ' ' + target + ' ' + percent + '%'} -> ${r.quick ? 'card shown' : 'not taken: ' + r.why}`);
+      if (!r.quick) {
+        return JSON.stringify({
+          quick: false,
+          why: r.why,
+          ...(r.brandOptions ? { brandOptions: r.brandOptions } : {}),
+          next: r.brandOptions
+            ? 'ask them which of brandOptions they mean (a numbered list), then call quick again with that exact brand and the same %'
+            : 'tell them why in one plain line; for a part not found exactly, ask for the exact part number — or use action "start" for the full question-by-question setup',
+        });
+      }
+      return JSON.stringify({ quick: true, inProgress: true, ...(r.notTaken && r.notTaken.length ? { notTaken: r.notTaken } : {}), formSays: said.join('\n\n') || null, note: 'send formSays EXACTLY as it is; their reply to it (how long, then haan / nahi) goes to action "answer"' });
+    }
+    // CHANGING THE CARD (founder, 11 Dec: "understand the msg do what agent saying with guardrails"): "ford nahi maruti
+    // kar do", "8% kar do", "30 din", "2 number hata do", "hyundai 5% bhi add karo". Checked again as when first asked.
+    if (action === 'edit') {
+      if (!open) return JSON.stringify({ edited: false, note: 'no discount is being set up — use quick (or start)' });
+      const r = await bot.editDiscount(m, { which, remove, kind, target, percent, salePrice, duration, minQty }, tt);
+      store.log('staff-tools', `${chatId}: discount_setup edit ${JSON.stringify({ which, remove, kind, target, percent, salePrice, duration, minQty }).slice(0, 140)} -> ${r.ok ? 'card shown' : 'refused: ' + r.why}`);
+      if (!r.ok) return JSON.stringify({ edited: false, why: r.why, ...(r.brandOptions ? { brandOptions: r.brandOptions } : {}), formStillAsks: (ds.get(chatId) || {}).lastAsked || null, note: 'nothing changed — tell them why in one plain line; the card as it was still waits' });
+      return JSON.stringify({ edited: true, inProgress: Boolean(ds.get(chatId)), formSays: said.join('\n\n') || null, note: 'send formSays EXACTLY; only their own haan to it, in a later message, sends it' });
+    }
     if (action === 'start') {
       if (open) return JSON.stringify({ inProgress: true, formSays: open.lastAsked || null, note: 'a discount setup is already open — use answer with what they say' });
       await bot.startDiscountChange({ ...m, body: 'discount set karna hai' }, 'discount set karna hai', capture, tt);
@@ -1415,10 +1496,22 @@ const discountSetupTool = tool(
   {
     name: 'discount_setup',
     description:
-      'Set up or change a discount rule for a customer — every time a staff member wants a discount ("discount set karna hai", "isko 10% de do", "discount badhao"). action "start"; then "answer" with each thing they say, exactly as they wrote it, while it is open (also after new_account, which opens it by itself for the new customer); "cancel" if they drop it; "status" for the question it waits on. It returns formSays: send it to them EXACTLY as it is — every question, one at a time, nothing skipped, nothing answered for them. If they ask about a question ("zaroori hai?", "ye kya hai?"), pass that too: the form answers it politely and asks again.',
+      'Set up or change a discount rule for a customer — every time a staff member wants a discount ("discount set karna hai", "isko 10% de do", "discount badhao"). ONE MESSAGE WITH THE BRAND OR EXACT PART NUMBER AND THE %, a customer already chosen ("maruti pe 10% discount set kardo", "16510M68K10 pe 5% kar do"): A CHANGE TO THE CARD on screen ("ford nahi maruti kar do", "8% kar do", "30 din kar do", "min qty 5", "2 number hata do", "hyundai 5% bhi add karo"): action "edit" with only what changes (which, for a card of several) — never "answer", never a new "quick". action "quick" with kind, target (the brand or part number as they wrote it) and percent (several in one message: all of them in rules, ONE call — never one call per brand) — min qty, max qty and amounts take their defaults (1, none, none); how long is asked unless their message says it (pass it as duration only then); then the confirmation card; each reply of theirs goes to "answer". A REPLY TO AN OPEN FORM THAT ALREADY GIVES THE BRAND OR PART NUMBER AND THE % OR ₹ PRICE (and maybe how long) — "CT5W30SS50L es item ko 13000 main sale krna hai 30 days ke liye", "maruti 10%": action "quick" with them (it replaces the form; never one question at a time for what they already said). A part with a ₹ sale price ("16510M68K10 120 rs mein") is quick too, with salePrice instead of percent (a brand takes a % only). Without a brand/part AND a % or ₹ price, or a part name rather than its number: action "start"; then "answer" with each thing they say, exactly as they wrote it, while it is open (also after new_account, which opens it by itself for the new customer); "cancel" if they drop it; "status" for the question it waits on. It returns formSays: send it to them EXACTLY as it is — every question, one at a time, nothing skipped, nothing answered for them. If they ask about a question ("zaroori hai?", "ye kya hai?"), pass that too: the form answers it politely and asks again.',
     schema: z.object({
-      action: z.enum(['start', 'answer', 'cancel', 'status']),
+      action: z.enum(['quick', 'edit', 'start', 'answer', 'cancel', 'status']),
       answer: z.string().optional().describe('their reply, exactly as they wrote it'),
+      kind: z.enum(['brand', 'part']).optional().describe('quick: brand-wise or part-wise'),
+      target: z.string().optional().describe('quick: the brand name or the part number, as they wrote it'),
+      percent: z.number().optional().describe('quick: the discount %, e.g. 10'),
+      salePrice: z.number().optional().describe('quick, a PART only: the ₹ price to sell it at ("120 rs mein"), instead of percent — turned into a % against its MRP'),
+      rules: z
+        .array(z.object({ kind: z.enum(['brand', 'part']), target: z.string(), percent: z.number().optional(), salePrice: z.number().optional().describe('a part sold at this ₹ price, instead of a %') }))
+        .optional()
+        .describe('quick, TWO OR MORE brands/parts in one message ("maruti 10%, hyundai 8%"): every one of them here, instead of kind/target/percent — one card, one haan sends all'),
+      which: z.string().optional().describe('edit, on a card of several: the rule to change — its number on the card ("2"), or its brand / part'),
+      remove: z.boolean().optional().describe('edit, on a card of several: true drops that rule'),
+      minQty: z.number().optional().describe('quick / edit: minimum quantity, only if they say it'),
+      duration: z.string().optional().describe('quick: how long, ONLY if their message says it ("30 din", "3 mahine", "1 saal", "hamesha") — never filled in otherwise'),
     }),
   },
 );
@@ -1498,7 +1591,7 @@ const searchOpenAgain = tool(
     for (let k = 0; k < todo.length; k++) {
       const parts = (((fp.items || [])[k] || {}).parts || []).map((p) => ({ partNo: p.partNo, name: p.name || undefined })).filter((p) => p.partNo);
       if (!parts.length) continue;
-      updates[todo[k].n] = await require('../../core/listJob').withStock(parts, rec.customer).catch(() => parts);
+      updates[todo[k].n] = await require('../../core/listJob').withStock(parts, rec.customer, rec.items[Number(todo[k].n) - 1].qty).catch(() => parts);
       found++;
     }
     store.log('agent-pick', `${c.chatId}: ${rec.id} searched again — ${found}/${todo.length} line(s) now have options`);
@@ -1619,4 +1712,4 @@ const customerGroupTool = tool(
 const TOOLS = [customerGroupTool, oneByOne, searchOpenAgain, findCustomer, useCustomer, takeList, partsFromPdf, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
 // request_discount stays for its checks (scripts/smoke); agents get discount_setup.
-module.exports = { _incompleteNumbers: incompleteNumbers, customerFirst, TOOLS, listFirst, heldAskedFor: (chatId, id) => { const h = heldAsked.get(chatId); return Boolean(h && h.id === id); }, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };
+module.exports = { _incompleteNumbers: incompleteNumbers, _wholeNumbersAsWritten: wholeNumbersAsWritten, customerFirst, TOOLS, partDetails, listFirst, heldAskedFor: (chatId, id) => { const h = heldAsked.get(chatId); return Boolean(h && h.id === id); }, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

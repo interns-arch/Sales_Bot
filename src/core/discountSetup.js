@@ -330,10 +330,17 @@ function approvalText(req) {
     r.maxAmount ? `Max amount ${money(r.maxAmount)}` : null,
     req.type === 'change' ? null : `Valid: ${r.durationLabel || 'no end date'} from approval`,
   ].filter(Boolean);
+  // WHAT AN OK DOES, IN ONE LINE (founder, 10 Dec, DSC-VL5E Shri Gayatri motors MILEX 33.33%: "improve the
+  // information it say from now all part of this brand goes on this discount").
+  const which = r.kind === 'brand' ? `*every ${r.target} part*` : r.kind === 'dealer' ? '*every part, of every brand,*' : '*this part*';
+  const when = r.minQty > 1 ? ` when ${r.minQty} or more pieces are ordered` : '';
+  const eg = r.mrp ? '' : ` (MRP ₹1,000 → ${money(priceAt(1000, r.value))})`;
+  const meaning = `\n\nOn OK: from approval, ${which} ${req.customer} orders is billed at *${r.value}% off MRP*${when}${eg}.`;
   return (
     head +
     money2 +
     (limits.length ? '\n' + limits.join(' · ') : '') +
+    meaning +
     `\nAsked by: ${req.by || 'customer'}` +
     `\n\nReply *OK ${req.id}* to approve, or *NO ${req.id}* to reject.`
   );

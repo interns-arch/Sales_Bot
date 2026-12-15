@@ -242,7 +242,17 @@ async function submit(bot, order, opts = {}) {
   const on = await portal.identityFor(order).catch(() => ({ as: 'sales', userId: null }));
   const as = on && on.as ? on.as : 'sales';
   const userId = Number((on && on.userId) || order.punchUserId || (config.dealerPortal && config.dealerPortal.userId) || 0) || undefined;
-  const loss = opts.loss || order.loss || null;
+  // THE PORTAL'S LINES, NOT OUR PRE-CHECK (live 9 Dec, ORD-2493 REQ-20261209-371E9D: our check flagged SERVO ECSTAR
+  // 0W20 as 0.9% under the 2% margin, the portal refused 16510M68K10 × 5 at ₹4.87/pc below cost — and the approver
+  // and the agent were shown SERVO, the line the portal never named). What the portal refused is what they read.
+  const portalLoss = lossFromRefusal(order, refusal);
+  const loss = portalLoss || opts.loss || order.loss || null;
+  if (portalLoss) {
+    order.lossDetail = { lines: portalLoss.lines.map(({ raw, ...x }) => x), total: portalLoss.total };
+    const ours = ((opts.loss || order.loss || {}).lines || []).map((x) => String(x.partNo).toUpperCase()).sort().join(',');
+    const theirs = portalLoss.lines.map((x) => String(x.partNo).toUpperCase()).sort().join(',');
+    if (ours && ours !== theirs) store.log('loss', `${order.id}: our check named ${ours}, the portal named ${theirs} — the portal's lines are shown`);
+  }
   const remarks = `Loss billing on ${order.id} (WhatsApp bot${order.requestedBy ? ', by ' + order.requestedBy : ''}): Loss Billing detected http=400 endpoint=/api/v1/purchase-orders/confirm${loss && loss.total ? ` · bot's figure ${money(loss.total)} below cost` : ''}`;
   let resp = null;
   let lastErr = null;

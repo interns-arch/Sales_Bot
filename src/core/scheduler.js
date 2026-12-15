@@ -32,6 +32,17 @@ function start({ bots, admin }) {
   // nightly, and once a few minutes after a start.
   schedule('03:15', () => require('./orderArchive').run(), 'order archive');
   setTimeout(() => run(() => require('./orderArchive').run(), 'order archive (after start)'), 5 * 60 * 1000).unref();
+  // Part trend: the portal's order list is read in full only at night (core/monthTrend; founder, 7 Dec).
+  schedule(/^\d{1,2}:\d{2}$/.test(process.env.MONTHLY_TREND_NIGHT || '') ? process.env.MONTHLY_TREND_NIGHT : '00:30', () => require('./monthTrend').nightRead(), 'part trend night read');
+  // Inventory Intelligence daily chain (core/inventoryIntelligence/orchestrator):
+  // only with INVENTORY_INTELLIGENCE_ENABLED on. After the 10:30 stock mail. Advice only.
+  if (require('./inventoryIntelligence/config').enabled()) {
+    const t = /^\d{1,2}:\d{2}$/.test(process.env.INVENTORY_DAILY_TIME || '') ? process.env.INVENTORY_DAILY_TIME : '11:30';
+    schedule(t, async () => {
+      const r = await require('./inventoryIntelligence/orchestrator').dailyLive();
+      store.log('inv', 'daily chain: ' + (r.skipped ? 'skipped, ' + r.skipped : r.status + ' ' + Object.entries(r.steps).map(([k, v]) => k + '=' + v.status).join(' ')));
+    }, 'inventory daily chain');
+  }
   if (admin && bots && config.adminNumbers.length && /^\d{1,2}:\d{2}$/.test(config.dailyReportTime)) {
     schedule(config.dailyReportTime, () => admin.sendDailyReport(bots), 'daily admin report');
   }
@@ -79,7 +90,7 @@ function start({ bots, admin }) {
   // 9 pm: the day in one PDF to Prateek Sir and Arun Sir (core/dayReport); Monday 9 am: parts in demand, out of stock.
   // The times are set on the dashboard (core/reportRecipients) and read every half minute, so a change needs no restart.
   if (bots && bots.customer) {
-    const jobs = { daySales: () => require('./dayReport').send(bots.customer), weeklyDemand: () => require('./dayReport').sendWeekly(bots.customer) };
+    const jobs = { daySales: () => require('./dayReport').send(bots.customer), weeklyDemand: () => require('./dayReport').sendWeekly(bots.customer), monthlyTrend: () => require('./monthTrend').send(bots.customer) };
     const tick = () => {
       let keys = [];
       try {
@@ -89,7 +100,7 @@ function start({ bots, admin }) {
       }
       for (const d of keys) {
         if (!jobs[d.key]) continue;
-        const name = d.key === 'daySales' ? 'daily sales report' : 'weekly parts in demand';
+        const name = d.key === 'daySales' ? 'daily sales report' : d.key === 'monthlyTrend' ? 'monthly part trend' : 'weekly parts in demand';
         const t0 = Date.now();
         store.log('report', `${name} ${d.ymd}: started${d.late > 1 ? ` (${d.late} min after its time — caught up after a restart)` : ''}`);
         run(jobs[d.key], name).then(() => {
@@ -101,7 +112,7 @@ function start({ bots, admin }) {
     setInterval(tick, 30 * 1000).unref();
     try {
       const rr = require('./reportRecipients');
-      store.log('sched', `daily sales report at ${rr.timeOf('daySales')}, weekly parts in demand Mondays at ${rr.timeOf('weeklyDemand')} (${config.tz}) — set on the dashboard`);
+      store.log('sched', `daily sales report at ${rr.timeOf('daySales')}, weekly parts in demand Mondays at ${rr.timeOf('weeklyDemand')}, monthly part trend on the last day at ${rr.timeOf('monthlyTrend')} (${config.tz}) — set on the dashboard`);
     } catch (_) {
       /* the log line only */
     }

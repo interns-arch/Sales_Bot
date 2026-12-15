@@ -328,6 +328,14 @@ const check = (n, c, d) => {
     wrongSize && wrongSize.partNo ? 'answered ' + wrongSize.partNo + ' for a 22 inch blade' : '',
   );
 
+  // 15 Dec, live: a 3.5-litre ask recalled as the 50-litre drum (both carry the 5 and 30 of 5w30).
+  await aliases.remember({ phrase: 'Cartrend engine oil 5w30. 50 ltr. 2 Drum', partNo: 'CT5W30SS50L', partName: 'Car Engine Oil | Cartrends | 5w30 | 50 Ltr', source: 'helper' });
+  const smallPack = await aliases.recall('Cartrends engine oil 5w30 3.5 ltr');
+  check('a 3.5 ltr oil is not answered with the 50 ltr drum', !smallPack || !smallPack.partNo, smallPack && smallPack.partNo ? 'answered ' + smallPack.partNo : '');
+  const sameDrum = await aliases.recall('Cartrend engine oil 5w30 50 ltr drum');
+  check('the same 50 ltr drum is still recalled', sameDrum && sameDrum.partNo === 'CT5W30SS50L', sameDrum);
+  check('volumes read: 3.5 ltr, 3500ml, 50 ltr; none in a part code', aliases.volumeMl('3.5 ltr') === 3500 && aliases.volumeMl('3500ml') === 3500 && aliases.volumeMl('50 ltr drum') === 50000 && aliases.volumeMl('CT5W303.5L') === 0);
+
   const someoneElsesHorn = await aliases.recall('fortuner ka horn');
   check(
     'another brand of the SAME part is not answered from it',

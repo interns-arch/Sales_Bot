@@ -139,8 +139,22 @@ function lossTotal(loss) {
 // FOR OUR SALES TEAM: which parts, and the selling price — never our cost or
 // margin (founder, 20 Oct: "sales bot should not show our cost price to sales
 // member"). lossRows, with the cost, is for the approvers only.
+// BELOW COST, OR ONLY BELOW THE MINIMUM MARGIN (founder, 9 Dec, ORD-2514 Khushi
+// Motors Garrage: SERVO ECSTAR sold Rs.1,127.17 ex-GST on a cost of Rs.1,115.01 —
+// 1.09% margin, under the portal's 2%, no loss — and the agent heard "Company ko
+// loss hora hai"). null (not known) reads as a loss, as before.
+function belowCost(loss) {
+  if (!loss || !Array.isArray(loss.lines) || !loss.lines.length) return true;
+  return loss.lines.some((x) => Number(x.lossUnit) > 0.005) || Number(loss.total) >= 0.01;
+}
+function partLine(loss) {
+  return belowCost(loss)
+    ? { en: 'The company makes a loss on this part', hi: 'Company ko loss hora hai is Part Pe' }
+    : { en: 'This part is below the minimum margin (no loss on cost)', hi: 'Is part pe margin minimum se kam hai (cost se neeche nahi)' };
+}
+
 function agentRows(loss) {
   return ((loss && loss.lines) || []).map((x, i) => `${i + 1}. ${x.partNo} × ${x.qty} — ${money(x.sell)} incl. GST${x.discount ? ` (${x.discount}% off)` : ''}`);
 }
 
-module.exports = { lossTotal, agentRows, check, checkOrder, costOf, sellOf, lossRows, money, isApprover, approverName, approverNames, approvers, routeOf, tellDecision };
+module.exports = { belowCost, partLine, lossTotal, agentRows, check, checkOrder, costOf, sellOf, lossRows, money, isApprover, approverName, approverNames, approvers, routeOf, tellDecision };

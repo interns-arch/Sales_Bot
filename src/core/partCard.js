@@ -19,6 +19,12 @@
 const BLOCKS_UP_TO = 5;
 
 const rupees = (n) => '₹' + Math.round(Number(n)).toLocaleString('en-IN');
+// ONE PIECE'S PRICE, with paise when it has them (founder, 8 Dec: Abro tape at 54.47% is ₹6.83, the card said ₹7).
+// Totals stay whole rupees.
+const piece = (n) => {
+  const v = Math.round(Number(n) * 100) / 100;
+  return '₹' + (Number.isInteger(v) ? v.toLocaleString('en-IN') : v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+};
 const norm = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 // The catalogue's name, without the trailing "| #PARTNO"; null when the
@@ -111,8 +117,8 @@ function discountText(m, t, { short = false, unpriced = null, missed = false } =
   if (!m.priced && missed) return t('rate not received from the system yet — checking again', 'rate abhi system se nahi mila — dobara check kar raha hoon');
   if (!m.priced) return unpriced || (short ? t('discount on choosing the customer', 'discount customer select karne par') : t('on choosing the customer', 'customer select karne par'));
   const rate = m.rate || m.mrp;
-  if (m.pct > 0) return short ? `${m.pct}% → ${rupees(rate)}` : `${m.pct}% → Rate: ${rupees(rate)}`;
-  return short ? t(`no discount → ${rupees(rate)}`, `no discount → ${rupees(rate)}`) : t(`none → Rate: ${rupees(rate)}`, `none → Rate: ${rupees(rate)}`);
+  if (m.pct > 0) return short ? `${m.pct}% → ${piece(rate)}` : `${m.pct}% → Rate: ${piece(rate)}`;
+  return short ? t(`no discount → ${piece(rate)}`, `no discount → ${piece(rate)}`) : t(`none → Rate: ${piece(rate)}`, `none → Rate: ${piece(rate)}`);
 }
 
 function block(line, t, o = {}) {
@@ -203,7 +209,7 @@ function shortLine(line, t, qty) {
   const m = money(line);
   const each = m.priced ? m.rate : m.mrp;
   const name = nameOf(line);
-  return [`• *${line.partNo || line.item}*${qty > 1 ? ' × ' + qty : ''}`, name, each ? rupees(each) + (qty > 1 ? '/pc' : '') : null].filter(Boolean).join(' — ');
+  return [`• *${line.partNo || line.item}*${qty > 1 ? ' × ' + qty : ''}`, name, each ? piece(each) + (qty > 1 ? '/pc' : '') : null].filter(Boolean).join(' — ');
 }
 
 // THE HELD LIST, WELL FORMATTED (founder, 19 Nov, M/S Car Place: "always in well formated and new part which added

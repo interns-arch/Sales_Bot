@@ -343,6 +343,9 @@ const config = {
   // nothing else: no cart, no "confirm?", no order. Founder's line — "vo
   // kabhi order karenge hi nahi, to unka draft bhi mat banana."
   inquiryOnlyNumbers: list(process.env.INQUIRY_ONLY_NUMBERS).map(digits).filter(Boolean),
+  // Numbers the bot never answers in a group (founder, 7 Dec: Himanshu's old …9429 in SAI CAR DECOR). An agent's
+  // number the portal moved to a new one is on it by itself (salesAgents.movedAway).
+  neverReplyNumbers: list(process.env.NEVER_REPLY_NUMBERS).map(digits).filter(Boolean),
   // Salesmen: the numbers that may order FOR a customer ("Kalra Motors ka SO
   // bana do"). Written 91XXXXXXXXXX - normPhone() never adds the prefix.
   salesTeamNumbers: list(process.env.SALES_TEAM_NUMBERS).map(digits).filter(Boolean),
@@ -407,6 +410,8 @@ const config = {
   dayReportTime: (process.env.DAY_REPORT_TIME || '21:00').trim(),
   dayReportTo: nameMap(process.env.DAY_REPORT_TO || '919999492550:Prateek Sir,919773900582:Arun Sir'),
   weeklyDemandTime: (process.env.WEEKLY_DEMAND_TIME || '09:00').trim(),
+  // The month's part trend (core/monthTrend), on the last day of the month.
+  monthlyTrendTime: (process.env.MONTHLY_TREND_TIME || '20:00').trim(),
   outstandingReportTo: nameMap(process.env.OUTSTANDING_REPORT_TO || '919999492550:Prateek Sir,919773900582:Arun Sir'),
   // Payment reminders, two days before the collection date (core/collectionReminders).
   // REMINDER_TIME=off turns them off.
@@ -829,7 +834,22 @@ const config = {
   // scripts/llm/llm_cost.py). LLM_PRICES (JSON, USD per 1M tokens) prices a
   // model LiteLLM does not know yet; LLM_USD_TO_INR shows the cost in rupees.
   llmUsage: {
+    // Fallback only: the day's rate is read from frankfurter.app (ECB) once a day (core/llmUsage.inrRate).
     usdToInr: Number(process.env.LLM_USD_TO_INR || 84),
+    // The bot's own price table (USD per 1M tokens), used when the LiteLLM helper does not answer (9 Dec); LLM_PRICES
+    // adds or overrides models. "cached" = prompt tokens served from Google's cache.
+    prices: (() => {
+      const base = { 'gemini-3.5-flash-lite': { input: 0.3, output: 2.5, cached: 0.03 }, 'gemini-embedding-001': { input: 0.15, output: 0 } };
+      try {
+        return { ...base, ...JSON.parse(process.env.LLM_PRICES || '{}') };
+      } catch (_) {
+        return base;
+      }
+    })(),
+    // GOOGLE SEARCH IN A GROUNDED CALL (web search tool): billed per search query beyond a free monthly allowance.
+    // Google's rates for this model were not confirmed (9 Dec) — set both in .env when the bill shows them.
+    searchUsdPer1k: Number(process.env.LLM_SEARCH_USD_PER_1K || 14),
+    searchFreePerMonth: Number(process.env.LLM_SEARCH_FREE_PER_MONTH || 5000),
   },
 
   kb: {

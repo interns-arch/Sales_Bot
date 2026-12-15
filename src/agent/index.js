@@ -83,6 +83,8 @@ const TOOLS = [
   // Back in stock: their yes / no to punching the available pieces (core/restockWatch).
   require('./tools/restock').restockOffer,
   require('./tools/enquiry').enquiryOrder,
+  // "Aap ye part aksar lete hain — bhej dun?": their yes / no (core/repeatSuggest).
+  require('./tools/repeatOffer').repeatOffer,
   // Answers a pattern used to read before the agent saw them (core/agentic).
   ...require('./tools/customerChecks').TOOLS,
   ...require('./tools/askAgent').TOOLS,
@@ -152,7 +154,7 @@ function build() {
       // Near-zero. This is a salesman reading a catalogue, not a copywriter;
       // the variation we want is in WHICH tool it picks, not in how creatively
       // it words a part number.
-      temperature: 0.2,
+      temperature: 0,
       // LangChain retries a failed call six times by default; with no
       // deadline that held a chat for minutes (QA review, 7 Oct).
       maxRetries: config.agent.modelRetries,

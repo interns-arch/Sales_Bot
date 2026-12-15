@@ -17,7 +17,19 @@ const pyTrace = require('./pyTrace');
 // Every outgoing word passes through this: no backend code reaches a person (core/safeText).
 const { clean } = require('../core/safeText');
 // And a customer never reads our people's names: their department (core/teamNames).
-const forReader = (text, to) => require('../core/teamNames').forReader(text, to);
+// Our fixed stock lines in the chat's own words (core/readerWords).
+const forReader = (text, to) => require('../core/readerWords').hinglish(require('../core/teamNames').forReader(text, to), to);
+// Something we posted in a Whapi group: the customer's last word there has had an answer (core/cartNudge). -> id
+const spokeIn = (chatId, id) => {
+  if (id) {
+    try {
+      require('../core/cartNudge').spoke(chatId);
+    } catch (_) {
+      /* a reminder's bookkeeping only */
+    }
+  }
+  return id;
+};
 // "Namaste" once a day to a chat, then the words as a person says them (core/greetOnce).
 const greetOnce = (text, to) => require('../core/greetOnce').once(text, to);
 
@@ -119,6 +131,7 @@ class CloudTransport {
     this.handlers = [];
     this.roles = [botKey];
     this.qrDataUrl = null; 
+    require('../core/resendFailed').attach(this);
   }
 
   async start() {
@@ -166,6 +179,12 @@ class CloudTransport {
     if (!res.ok) {
       const err = (data.error && (data.error.message + (data.error.error_data ? ' | ' + JSON.stringify(data.error.error_data) : ''))) || 'HTTP ' + res.status;
       throw new Error('CloudAPI: ' + err);
+    }
+    // An approver's message, kept to go again if WhatsApp fails it later (core/resendFailed, 14 Dec).
+    try {
+      require('../core/resendFailed').remember(data && data.messages && data.messages[0] && data.messages[0].id, path, body);
+    } catch (_) {
+      /* keeping it is a help only */
     }
     return data;
   }
@@ -315,9 +334,11 @@ class CloudTransport {
     // THE FILE ITSELF, in a Whapi group (founder, 28 Oct: "in group bot send
     // all the pdf image which he sending … in one o one msg").
     const wag = require('../integrations/whapi').groupOf(chatId);
-    if (wag) return require('../integrations/whapi').sendFile(wag, buffer, mime, filename, caption, 'document', replyTo ? { quoted: replyTo } : {});
+    // opts.strict: the file or nothing — a refused file is not replaced by its caption alone (core/cartDraft: a caption
+    // saying "Draft SO bhej diya" with no PDF, founder, 7 Dec, Bansal Auto Parts review).
+    if (wag) return spokeIn(chatId, await require('../integrations/whapi').sendFile(wag, buffer, mime, filename, caption, 'document', { ...(replyTo ? { quoted: replyTo } : {}), strict: Boolean(opts.strict) }));
     const sbg = require('../integrations/sensibot').groupOf(chatId);
-    if (sbg) return require('../integrations/sensibot').reply(sbg, caption || null);
+    if (sbg) return opts.strict ? null : require('../integrations/sensibot').reply(sbg, caption || null);
     const to = String(chatId || '').split('@')[0];
     const held = this._holdIfClosed(to, { kind: 'document', buffer, filename, mime, caption });
     if (held) return held;
@@ -442,7 +463,7 @@ class CloudTransport {
     // A SensiBot group chat (integrations/sensibot): posted there instead.
     // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
     const wag = require('../integrations/whapi').groupOf(chatId);
-    if (wag) return require('../integrations/whapi').reply(wag, text);
+    if (wag) return spokeIn(chatId, await require('../integrations/whapi').reply(wag, text));
     const sbg = require('../integrations/sensibot').groupOf(chatId);
     if (sbg) return require('../integrations/sensibot').reply(sbg, text);
     const id = String(chatId || '');
@@ -584,6 +605,16 @@ class CloudTransport {
     if (msg.group_id || msg.group || (msg.context && msg.context.group_id)) return;
     const chatId = store.normPhone(msg.from) + '@cloud';
     const words = msg.text && msg.text.body ? String(msg.text.body).replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+    // THE CUT MESSAGE IS SENT AGAIN, SO IT IS NOT KEPT AS ONE THEY SAID (founder, 7 Dec; live, Nirmal, ORD-2422: a "Ha"
+    // cut by a deploy stayed between our advance order question and the "Ha" he sent again, which then no longer
+    // counted as the answer). Their resent message takes its place.
+    try {
+      const q = require('../core/chatState').slot('quotable');
+      const row = q.get(chatId);
+      if (row && (row.items || []).some((x) => x.id === msg.id)) q.set(chatId, { ...row, items: row.items.filter((x) => x.id !== msg.id) });
+    } catch (_) {
+      /* the question is only matched less often */
+    }
     const t = require('../core/lang').for(chatId);
     const text = t(
       `Your message${words ? ` "${words}"` : ''} stopped half way on our side. Please check the last message from us and send it again.`,

@@ -36,6 +36,18 @@ const check = (n, ok, d) => { console.log((ok ? '  PASS ' : '  FAIL ') + n + (ok
   check('"Prince Motor": all three Prince Motor accounts listed, though the model picked one', [352, 4192, 7004].every((i) => ids.includes(i)), ids);
   check('...a different shop with a similar sound (Priyanka) is not pushed in', !ids.includes(462), ids);
 
+  // RONAK, 7 Dec: #4192 picked 11 times for "prince motors" — the pick was taken as certain and opened alone.
+  for (let i = 0; i < 11; i++) cm.remember('prince motors', 4192, '919000000002');
+  for (const typed of ['Prince Motor', 'prince motors', 'm/s prince motor']) {
+    const rr = await cm.find(typed, { phone: '919000000002' });
+    const got = rr.top.map((x) => x.id);
+    check(`remembered pick, "${typed}": all three still listed`, [352, 4192, 7004].every((i) => got.includes(i)) && !got.includes(462), got);
+    check('...the remembered one first', got[0] === 4192, got);
+  }
+  cm.remember('sharma traders', 9, '919000000002');
+  const one = await cm.find('Sharma Traders', { phone: '919000000002' });
+  check('a remembered name with no look-alike still opens alone', one.top.length === 1 && one.top[0].id === 9, one.top.map((x) => x.id));
+
   // The list the staff member reads.
   const { tools } = require('../src/agent/tools/staffOrders');
   const find = (tools || []).find((x) => x.name === 'find_customer') || require('../src/agent/tools/staffOrders').findCustomer;

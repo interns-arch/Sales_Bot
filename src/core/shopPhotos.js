@@ -154,4 +154,10 @@ function has(row) {
   return Boolean(existing(row && row.id) || backfill(row));
 }
 
-module.exports = { save, find, has, _dir: dir, _reset: () => { index = { at: 0, byId: null }; verified = false; } };
+// The photo just saved for a request, by its id only (no re-match): a shop with no board waiting for its OK.
+function savedFor(id) {
+  const file = existing(id);
+  return file ? { file, mime: MIME[path.extname(file).slice(1).toLowerCase()] || 'image/jpeg' } : null;
+}
+
+module.exports = { save, find, has, savedFor, _dir: dir, _reset: () => { index = { at: 0, byId: null }; verified = false; } };

@@ -58,6 +58,7 @@ async function main() {
   // admin-over-WhatsApp registers FIRST so admin commands outrank bot roles
   const admin = require('./core/admin');
   admin.attach(bots);
+  require('./core/inventoryIntelligence/tools').attach(bots); // M23: staff stock-plan commands; off unless INVENTORY_WHATSAPP_ENABLED
   require('./core/escalation').attach(bots); // helper replies claim before roles
 
   consoleServer.start(bots); // dev/testing console — production runs headless
@@ -85,6 +86,8 @@ async function main() {
   // Agent-wise customer counts for the dashboard's Sales agents tab, from the
   // portal's agent mapping — read in the background, then every 6 hours.
   require('./core/agentCustomers').start();
+  // The catalogue's words, so a part search keeps to what people wrote from the first message (core/ownWords).
+  require('./core/ownWords').load().catch(() => {});
   // A handover a restart cut off is not run again by itself (core/takeover).
   require('./core/takeover').onBoot();
   // Group links that came only from staff picking a customer (core/groupCustomer).

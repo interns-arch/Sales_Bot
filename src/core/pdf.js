@@ -69,7 +69,9 @@ function table(doc, cols, rows, { fontSize = 8, header = true } = {}) {
     if (i % 2 === 1) doc.rect(x0, y, cols.reduce((s, c) => s + c.width, 0), h).fill('#f7f7f7').fillColor('#000');
     let x = x0;
     cols.forEach((c, j) => {
+      if (r.colors && r.colors[j]) doc.fillColor(r.colors[j]).font('Helvetica-Bold');
       doc.text(String(r[j] == null ? '' : r[j]), x + 3, y + 2.5, { width: c.width - 6, align: c.align || 'left' });
+      if (r.colors && r.colors[j]) doc.fillColor('#000').font(r.bold ? 'Helvetica-Bold' : 'Helvetica');
       x += c.width;
     });
     if (r.bold) doc.font('Helvetica');
@@ -359,59 +361,54 @@ async function enquiryPdf(d = {}) {
   const c = d.customer || {};
   const doc = new PDFDocument({ size: 'A4', margin: 36, info: { Title: `${d.title || 'Stock enquiry'} — ${c.name || ''}` } });
   heading(doc, (d.title || 'Stock enquiry').toUpperCase(), `${c.name ? c.name + ' · ' : ''}${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`);
-  const section = (title) => {
-    if (doc.y > doc.page.height - 140) doc.addPage();
-    doc.moveDown(0.4);
-    doc.font('Helvetica-Bold').fontSize(11).text(title);
-    doc.moveDown(0.2);
-  };
-  const av = d.available || [];
-  if (av.length) {
-    section(`Available (${av.length})`);
-    let total = 0;
-    const rows = av.map((l) => {
-      const each = Number(l.rate) || Number(l.mrp) || 0;
-      const amt = each * (Number(l.available) || 0);
-      total += amt;
-      return [l.n, l.partNo, fullName(l.name, l.partNo), l.brand || '', l.asked, l.available, l.mrp ? rs(l.mrp) : '', l.pct ? l.pct + '%' : '', each ? rs(each) : '', amt ? rs(amt) : ''];
-    });
-    rows.push(Object.assign(['', '', 'Total', '', '', '', '', '', '', rs(total)], { bold: true }));
-    table(doc, [
-      { label: '#', width: 22 },
-      { label: 'Part no.', width: 76 },
-      { label: 'Description', width: 118 },
-      { label: 'Brand', width: 50 },
-      { label: 'Asked', width: 30, align: 'right' },
-      { label: 'Avail.', width: 30, align: 'right' },
-      { label: 'MRP', width: 50, align: 'right' },
-      { label: 'Disc', width: 30, align: 'right' },
-      { label: 'Rate', width: 50, align: 'right' },
-      { label: 'Amount', width: 66, align: 'right' },
-    ], rows);
+  // ONE TABLE, EASY TO READ (founder, 7 Dec: "pdf summary, easy to view in one message — part no, part name, qty,
+  // available, in stock or out of stock"). Every part in serial order; the status says it in words and colour.
+  const GREEN = '#1a7f37';
+  const AMBER = '#b26a00';
+  const RED = '#c62828';
+  const GREY = '#666666';
+  const rows = [];
+  const seen = new Set();
+  for (const l of d.available || []) {
+    const asked = Number(l.asked) || 0;
+    const have = Number(l.available) || 0;
+    const full = !asked || have >= asked;
+    rows.push({ n: l.n, cells: [l.n, l.partNo, fullName(l.name, l.partNo), l.asked === '' ? '' : l.asked, have, full ? 'In stock' : 'Partly in stock'], color: full ? GREEN : AMBER });
+    if (l.n !== '' && l.n != null) seen.add(String(l.n));
   }
-  const na = d.notAvailable || [];
-  if (na.length) {
-    section(`Not Available (${na.length})`);
-    table(doc, [
-      { label: '#', width: 22 },
-      { label: 'Part no.', width: 100 },
-      { label: 'Description', width: 300 },
-      { label: 'Qty not there', width: 100, align: 'right' },
-    ], na.map((l) => [l.n, l.partNo || '', fullName(l.name, l.partNo), l.short == null ? '' : l.short]));
+  for (const l of d.notAvailable || []) {
+    if (l.n !== '' && l.n != null && seen.has(String(l.n))) continue; // partly in stock: already listed
+    rows.push({ n: l.n, cells: [l.n, l.partNo || '', fullName(l.name, l.partNo), l.short == null ? '' : l.short, 0, 'Out of stock'], color: RED });
   }
-  const nf = d.notFound || [];
-  if (nf.length) {
-    section(`Part Not Found (${nf.length})`);
-    table(doc, [
-      { label: '#', width: 22 },
-      { label: 'As sent', width: 400 },
-      { label: 'Qty', width: 100, align: 'right' },
-    ], nf.map((l) => [l.n, l.text, l.qty || '']));
-    doc.moveDown(0.3);
-    doc.font('Helvetica').fontSize(8).text('Please check these part numbers and send them again (a photo of the label helps).');
+  for (const l of d.notFound || []) rows.push({ n: l.n, cells: [l.n, l.text, 'Part number not found - please check and send again', l.qty || '', '', 'Not found'], color: GREY });
+  (d.confirming || []).forEach((l) => rows.push({ n: '', cells: ['', l.text, 'Being checked - updated list follows', l.qty || '', '', 'Being checked'], color: GREY }));
+  const num = (v) => (v === '' || v == null || isNaN(Number(v)) ? Infinity : Number(v));
+  rows.sort((a, b) => num(a.n) - num(b.n));
+  const inStock = rows.filter((r) => r.color === GREEN).length;
+  const partly = rows.filter((r) => r.color === AMBER).length;
+  const out = rows.filter((r) => r.color === RED).length;
+  const other = rows.length - inStock - partly - out;
+  doc.font('Helvetica-Bold').fontSize(10).text(
+    [`${rows.length} parts`, `In stock: ${inStock}`, partly ? `Partly in stock: ${partly}` : null, `Out of stock: ${out}`, other ? `Not found / being checked: ${other}` : null].filter(Boolean).join('   |   '),
+  );
+  doc.moveDown(0.4);
+  if (rows.length) {
+    table(
+      doc,
+      [
+        { label: '#', width: 24 },
+        { label: 'Part No.', width: 92 },
+        { label: 'Part Name', width: 210 },
+        { label: 'Qty', width: 40, align: 'right' },
+        { label: 'Available', width: 56, align: 'right' },
+        { label: 'Stock', width: 101 },
+      ],
+      rows.map((r) => Object.assign(r.cells.map((c) => (c == null ? '' : c)), { colors: [null, null, null, null, null, r.color] })),
+      { fontSize: 9 },
+    );
   }
   doc.moveDown(1);
-  doc.font('Helvetica').fontSize(7).fillColor('#666').text('Stock and rates as checked at the time above. Nothing is booked: the order is placed only after it is confirmed on WhatsApp. Rates include GST.');
+  doc.font('Helvetica').fontSize(7).fillColor('#666').text('Stock as checked at the time above. Nothing is booked: the order is placed only after it is confirmed on WhatsApp.');
   return toBuffer(doc);
 }
 

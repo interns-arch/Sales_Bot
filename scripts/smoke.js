@@ -435,7 +435,7 @@ async function main() {
   ]);
   const docs6 = [];
   const hadDoc6 = customer.transport.sendDocument;
-  customer.transport.sendDocument = async (chatId, buf, name) => { docs6.push(name); };
+  customer.transport.sendDocument = async (chatId, buf, name) => (docs6.push(name), 'doc-6'); // a real send returns its id
   await dm(customer, REV, 'Brake Pad - 2\nOil Filter - 1');
   markAsked('sim-' + REV);
   customer.transport.outbox.length = 0;
@@ -3219,7 +3219,7 @@ async function main() {
   // confirm vala") - the file the team used to download by hand.
   const docs21 = [];
   const hadDoc21 = customer.transport.sendDocument;
-  customer.transport.sendDocument = async (chatId, buf, name, mime) => { docs21.push({ name, mime, head: buf.slice(0, 5).toString('latin1') }); };
+  customer.transport.sendDocument = async (chatId, buf, name, mime) => (docs21.push({ name, mime, head: buf.slice(0, 5).toString('latin1') }), 'doc-21'); // a real send returns its id
   // Since 17 Oct the draft is the bot's own, BEFORE the punch (core/cartDraft):
   // the yes brings it, the haan punches and confirms, the confirmed SO follows.
   require('../src/core/cartDraft')._testSkip = false;
@@ -11264,6 +11264,154 @@ async function main() {
       portal.setMockStock([]);
     }
   }
+  // 7 Dec, live, Amit Kumar (Shreem Automobiles): "CT002 THROTTLE BODY 500ML 25pcs" went in as CT002, the
+  // 150 ml can; and "Throttle body 500ml cartrend" was told 500 ml is not made, with two 500 ml cans on the portal.
+  console.log('\n[127b] a spaced number from the agent\'s own line is used whole; a name search keeps the size asked');
+  {
+    const idx = require('../src/core/parts');
+    const so = require('../src/agent/tools/staffOrders');
+    const exWas = idx.exactNumbers;
+    idx.exactNumbers = async (xs) => new Map((xs || []).filter((x) => /^CT002\s*THROTTLE\s*BODY\s*500ML$/i.test(x)).map(() => ['CT002THROTTLEBODY500ML', 'CT002 THROTTLE BODY 500ML']));
+    try {
+      const a = await so._wholeNumbersAsWritten([{ partNumber: 'CT002', qty: 25 }], 'CT002 THROTTLE BODY 500ML 25pcs');
+      check('"CT002" from "CT002 THROTTLE BODY 500ML 25pcs" is added as CT002 THROTTLE BODY 500ML', a[0].partNumber === 'CT002 THROTTLE BODY 500ML' && a[0].qty === 25, JSON.stringify(a));
+      const b = await so._wholeNumbersAsWritten([{ partNumber: 'CT002', qty: 25 }], 'Ct002 Throttle body 500ml 25pcs');
+      check('...written in small letters too', b[0].partNumber === 'CT002 THROTTLE BODY 500ML', JSON.stringify(b));
+      const c2 = await so._wholeNumbersAsWritten([{ partNumber: 'CT002', qty: 10 }], 'CT002 10pc\nCT001 GREEN 20pc');
+      check('...plain "CT002 10pc" stays CT002', c2[0].partNumber === 'CT002', JSON.stringify(c2));
+      idx.exactNumbers = async (xs) => new Map((xs || []).map((x) => [x.toUpperCase().replace(/[^A-Z0-9]/g, ''), x]));
+      const d = await so._wholeNumbersAsWritten([{ partNumber: 'CT00335', qty: 1 }], 'CT00335 1');
+      check('...and a quantity is never joined to the number ("CT00335 1" is not CT003351)', d[0].partNumber === 'CT00335', JSON.stringify(d));
+    } finally {
+      idx.exactNumbers = exWas;
+    }
+
+    const ph = require('../src/core/partHunt');
+    const enWas = idx.enabled;
+    const findWas = idx.find;
+    const recallWas = idx.recall;
+    idx.enabled = () => true;
+    idx.recall = async () => null;
+    // What the index and the portal answered live, 7 Dec.
+    idx.find = async () => ({
+      partNo: null,
+      candidates: [
+        { part_no: 'CT003342', name: 'Throttle Body Cleaner | All Cars | All Variants' },
+        { part_no: 'CT002', name: 'Throttle Body Cleaner | 150 Ml | All Cars | All Variants' },
+        { part_no: '5111', name: 'Pro Line Throttle Valve Cleaner | 400ML' },
+        { part_no: 'TBCLEANER150ML', name: 'Throttle Body Cleaner | 150 Ml | All Cars | All Variants' },
+        { part_no: 'CT003389', name: 'Throttle Body Cleaner 12X400ML | Universal' },
+      ],
+    });
+    const av127 = require('../src/core/availability');
+    const byNameWas = av127.byName;
+    av127.byName = async () => ({
+      total: 2,
+      top: [
+        { partNo: 'CT002 THROTTLE BODY 500ML', name: 'Throttle Body Cleaner | 500 Ml | All Cars | All Variants' },
+        { partNo: 'CTTBCLEAN500ML', name: 'Throttle Body Cleaner | Cartrends| 500ml' },
+      ],
+    });
+    try {
+      const h = await ph.hunt({ chatId: 'sim-919000001275', phrase: 'Throttle body 500ml cartrend', webSearch: async () => 'NOT FOUND', sleep: async () => {} });
+      const nos = (h.candidates || []).map((x) => x.partNo);
+      check('"Throttle body 500ml cartrend" offers the 500 ml cans, not the 150 ml', nos.includes('CT002 THROTTLE BODY 500ML') && nos.includes('CTTBCLEAN500ML') && !nos.includes('CT002'), JSON.stringify(h));
+      const h2 = await ph.hunt({ chatId: 'sim-919000001276', phrase: 'Throttle body 150ml cartrend', webSearch: async () => 'NOT FOUND', sleep: async () => {} });
+      const nos2 = (h2.candidates || []).map((x) => x.partNo);
+      check('...while "150ml" still gets the 150 ml cans from the index', nos2.includes('CT002') && !nos2.includes('CT002 THROTTLE BODY 500ML'), JSON.stringify(h2));
+      // Same day, Amit: "8000 perfomax 5w40 3.5lt" was offered a 4000 Protec 15W40 5 L — "5w40" sits inside "15W40".
+      idx.find = async () => ({ partNo: null, candidates: [{ part_no: 'P001054', name: '4000 PROTEC | 15W40 | (4 X 5 LTR)' }, { part_no: 'P001053', name: '4000 PROTEC ENGINE OIL 15W40 (1X7LTR) | PUNCH/ALTROZ/SAFARI/HARRIER' }] });
+      av127.byName = async () => ({ total: 1, top: [{ partNo: '5W403.5LTR MOTUL', name: 'Car Engine Oil| Motul | 8000 Perfomax 5w40 3.5 Ltrs Pack | All Variants' }] });
+      const o = await ph._ourSources('Motul 8000 X-cess 5W40 3.5L');
+      const oNos = ((o && o.candidates) || []).map((x) => x.partNo);
+      check('a 15W40 oil is not offered for "5W40"', oNos.includes('5W403.5LTR MOTUL') && !oNos.includes('P001054') && !oNos.includes('P001053'), JSON.stringify(o));
+      av127.byName = async () => ({ total: 1, top: [{ partNo: 'X5W40', name: 'Car Engine Oil | Motul | 5W-40 | 3.5 Ltrs Pack' }] });
+      idx.find = async () => ({ partNo: null, candidates: [] });
+      const o2 = await ph._ourSources('motul 5w40 3.5l');
+      check('...while "5W-40" written with a dash is still 5W40', ((o2 && o2.candidates) || []).some((x) => x.partNo === 'X5W40'), JSON.stringify(o2));
+      check('"motul 5w40" is not carried by a Motul 15w40', !ph._carriesEveryWord('motul 5w40', { partNo: 'P1', name: 'Motul 4000 Protec 15w40 5 Ltrs' }) && ph._carriesEveryWord('motul 5w40', { partNo: 'P2', name: 'Motul 8000 Perfomax 5w40 3.5 Ltrs' }));
+      check('...and a 15W40 does not fit "5W40" either', !ph._fits('Motul 8000 X-cess 5W40 3.5L', { partNo: 'P001054', name: 'Motul | 4000 PROTEC | 15W40 | (4 X 5 LTR)' }));
+    } finally {
+      idx.enabled = enWas;
+      idx.find = findWas;
+      idx.recall = recallWas;
+      av127.byName = byNameWas;
+    }
+  }
+  // 7 Dec, founder: "make ai handle everyone equally". Amit's "8000 perfomax 5w40 3.5lt" was searched as
+  // "Motul 8000 X-cess 5W40 3.5L"; Shubham's "5w40 3.5ltr motul" as he wrote it.
+  console.log('\n[127c] a part search keeps to what the person wrote, whoever writes');
+  {
+    const own = require('../src/core/ownWords');
+    const cat = new Map([['motul', 91], ['xcess', 1], ['perfomax', 5], ['blade', 1232], ['inch', 153], ['wiper', 1974], ['cartrends', 192]]);
+    const a = own.keep('Motul 8000 X-cess 5W40 3.5L', '8000 perfomax 5w40 3.5lt 4pcs', cat);
+    check('Amit: "X-cess", which he never wrote, is taken out; the rest stays', a.text === 'Motul 8000 5W40 3.5L' && a.dropped.join() === 'X-cess', JSON.stringify(a));
+    const s = own.keep('Motul 5W40 3.5L', '5w40 3.5ltr motul 4pcs', cat);
+    check('Shubham: his words go as they are', s.text === 'Motul 5W40 3.5L' && !s.dropped.length, JSON.stringify(s));
+    const w = own.keep('Cartrend wiper blade 16 inch', '2 set 16 no cartrend wiper', cat);
+    check('common catalogue words the assistant adds still help ("blade", "inch")', w.text === 'Cartrend wiper blade 16 inch', JSON.stringify(w));
+    const n = own.keep('0101BS202440N COVER ASSY WHL HOUSE FRT LH', 'ye photo wale parts bhejo', cat);
+    check('a list read off a photo goes as it was (part number, RH/LH kept)', n.text === '0101BS202440N COVER ASSY WHL HOUSE FRT LH' && !n.dropped.length, JSON.stringify(n));
+    const r = own.keep('Motul 8000 X-cess 5W40 RH', '8000 5w40 motul', cat);
+    check('numbers and short words are never taken out', r.text === 'Motul 8000 5W40 RH', JSON.stringify(r));
+    const all = own.keep('Xcess', 'kuch bhi', cat);
+    check('...and a search with nothing of theirs in it goes as it was', all.text === 'Xcess', JSON.stringify(all));
+    check('without the catalogue\'s words, nothing is changed', own.keep('Motul 8000 X-cess', '8000 perfomax', null).text === 'Motul 8000 X-cess');
+    const conv = require('../src/core/conversation');
+    conv.record('sim-919000001277', 'customer', '8000 perfomax 5w40 3.5lt 4pcs');
+    own._set(cat);
+    try {
+      check('the words of earlier messages in the chat count as theirs', own.forSearch('Motul 8000 X-cess 5W40 3.5L', { chatId: 'sim-919000001277', body: '5w403.5Ltr Motul 4pcs' }) === 'Motul 8000 5W40 3.5L');
+    } finally {
+      own._set(null);
+    }
+  }
+  // 7 Dec, live, Amit Kumar (Shreem Automobiles): "1 and 2" to two lines of one option each was not taken; his "1a"
+  // got "Noted. Abhi baaki: 2." three times, never saying what 2 was; the card said "✅ 1 available" of 385.
+  console.log('\n[127d] the agent\'s confirm card: "1 and 2", what is still open, stock for the quantity asked');
+  {
+    const ap = require('../src/core/agentPick');
+    const mk = () => ({
+      id: 'AP-T127D',
+      items: [
+        { item: 'Cartrend throttle body 500 ml', qty: 28, options: [{ partNo: 'CT002 THROTTLE BODY 500ML', name: 'Throttle Body Cleaner | 500 Ml', available: 28, asked: 28, mrp: 495 }] },
+        { item: 'Cartrend rust off 500ml', qty: 6, options: [{ partNo: 'CTRUSTOFF500ML', name: 'Rust Off | 500 ML', available: 6, asked: 6, mrp: 495 }] },
+      ],
+      answers: {},
+      customer: { name: 'Shreem Automobiles' },
+      at: Date.now(),
+    });
+    const both = ap.read(mk(), '1 and 2');
+    check('"1 and 2" picks the one option of each line', both && both[1] === 'CT002 THROTTLE BODY 500ML' && both[2] === 'CTRUSTOFF500ML', JSON.stringify(both));
+    check('..."1 aur 2", "1,2" and "dono 1 2" too', ['1 aur 2', '1,2', 'dono 1 2'].every((x) => { const r = ap.read(mk(), x); return r && r[1] && r[2]; }));
+    check('..."1a 2" still works', (() => { const r = ap.read(mk(), '1a 2'); return r && r[1] === 'CT002 THROTTLE BODY 500ML' && r[2] === 'CTRUSTOFF500ML'; })());
+    check('a sentence with a number is not a pick ("2 piece aur bhejo")', ap.read(mk(), '2 piece aur bhejo') === null);
+    const two = mk();
+    two.items[0].options.push({ partNo: 'CTTBCLEAN500ML', name: 'Throttle Body Cleaner 500ml', available: 0 });
+    const r2 = ap.read(two, '1 and 2');
+    check('a line with two options is not picked by its number alone', r2 && r2[1] === undefined && r2[2] === 'CTRUSTOFF500ML', JSON.stringify(r2));
+    const CH = 'sim-919000001278';
+    ap._picks.set(CH, mk());
+    const a1 = ap.answer(CH, '1a');
+    check('"1a" with line 2 open shows line 2 and its option again', a1 && !a1.done && /rust off/i.test(a1.next || '') && /CTRUSTOFF500ML/.test(a1.next || '') && /2a/.test(a1.next || '') && !/throttle/i.test(a1.next || ''), a1 && a1.next);
+    const a2 = ap.answer(CH, '2a');
+    check('...and "2a" then finishes it', a2 && a2.done && a2.picked.length === 2);
+    const card = ap.text(mk(), (e, h) => h);
+    check('the card says in stock for the 28 asked, not "1 available"', /✅ stock mein/.test(card) && !/✅ 1 available/.test(card), card);
+    const short = mk();
+    short.items[1].options[0].available = 3;
+    check('...and "6 mein se 3" when short', /🟡 6 mein se 3/.test(ap.text(short, (e, h) => h)));
+    const av = require('../src/core/availability');
+    const was = av.resolve;
+    let qtys = null;
+    av.resolve = async (lines) => { qtys = lines.map((l) => l.qty); return lines.map(() => ({ source: 'available', available: 28, mrp: 495 })); };
+    try {
+      const opts = await require('../src/core/listJob').withStock([{ partNo: 'CT002 THROTTLE BODY 500ML' }], null, 28);
+      check('stock is looked up for the quantity asked (28), not 1', qtys && qtys[0] === 28 && opts[0].asked === 28 && opts[0].available === 28, JSON.stringify({ qtys, opts }));
+    } finally {
+      av.resolve = was;
+    }
+  }
   // Founder, 8 Oct: "measure the cost of LLM calls and the number of LLM calls
   // ... use the litellm library ... make function in python".
   console.log('\n[128] every LLM call is counted and priced (LiteLLM, in Python)');
@@ -13645,6 +13793,187 @@ async function main() {
       gc182.forBot = was182.staffForBot;
     }
   }
+  // [180c] Founder, 7 Dec, Nirmal, ORD-2422: "Ok" to the advance order question was unclear, went to the assistant
+  // ("cart abhi khali hai"), a "Ha" was cut by a deploy, and the next "Ha" no longer answered the question.
+  console.log('\n[180c] an unclear reply to the advance order question asks it again; a cut message does not stand in the way');
+  {
+    const ai183 = require('../src/core/ai');
+    const ec183 = require('../src/core/etaConsent');
+    const CH = '919000018301@cloud';
+    const order = { id: 'ORD-18301', chatId: CH, status: 'eta-offered', createdAt: new Date().toISOString(), lines: [{ partNo: 'P183', qty: 1000 }] };
+    store.orders().push(order);
+    let answer = { intent: 'unclear', say: 'Ji, book kar dun?' };
+    ai183._setModel(async () => answer);
+    const offerWas = customer.offerEta;
+    const offered = [];
+    customer.offerEta = async (o, res, so, opts) => (offered.push(opts), { bookingFailed: true });
+    const said = [];
+    const rep = async (x) => (said.push(x), true);
+    const en = (a) => a;
+    try {
+      const rec = ec183.open(CH, { order, res: { skipped: order.lines, short: [] }, so: null, customerChat: null, lines: order.lines });
+      customer.recordOutgoing(CH, 'q-18301', ec183.text(rec, en));
+      let r = await customer.answerEtaConsent({ chatId: CH, from: '919000018301', id: 'm1', body: 'Ok' }, rep, en);
+      check('an unclear reply asks the advance order question again, nothing booked', r === true && offered.length === 0 && /Advance order\?/.test(said[0] || '') && /ORD-18301/.test(said[0] || '') && Boolean(ec183.get(CH)), JSON.stringify(said));
+      customer.recordOutgoing(CH, 'q-18301b', said[0]);
+      r = await customer.answerEtaConsent({ chatId: CH, from: '919000018301', id: 'm2', body: 'hmm' }, rep, en);
+      check('...only once: the next unclear reply goes on as usual', r === false && said.length === 1 && Boolean(ec183.get(CH)));
+      const note = ec183.openNote(CH);
+      check('the staff agent is told the question is open, and how to answer it', /ORD-18301/.test(note) && /eta_offer "accept"/.test(note) && /P183 x1000/.test(note), note);
+      // A "Ha" cut by a restart is not kept between the question and the "Ha" sent again.
+      const quot183 = require('../src/core/chatState').slot('quotable');
+      const row = quot183.get(CH);
+      quot183.set(CH, { ...row, items: [...row.items, { id: 'cut-18301', dir: 'customer', text: 'Ha', at: Date.now() }] });
+      const { CloudTransport } = require('../src/wa/cloudTransport');
+      await CloudTransport.prototype._cutOff.call({ botKey: 'customer', sendText: async () => 'id' }, { id: 'cut-18301', from: '919000018301', text: { body: 'Ha' } });
+      check('a message cut by a restart is dropped from what they said', !quot183.get(CH).items.some((x) => x.id === 'cut-18301'));
+      answer = { intent: 'answer', value: 'yes' };
+      r = await customer.answerEtaConsent({ chatId: CH, from: '919000018301', id: 'm3', body: 'Ha' }, rep, en);
+      check('...so the "Ha" sent again answers the question and books it', r === true && offered.length === 1 && offered[0].consented === true && !ec183.get(CH), JSON.stringify(offered));
+    } finally {
+      customer.offerEta = offerWas;
+      ai183._setModel(null);
+      ec183.close(CH);
+    }
+  }
+
+  // [180d] Founder, 7 Dec, Anil Trading Impex review: a message deleted while it waits is not answered; "portal" never
+  // reaches a customer.
+  console.log('\n[180d] a deleted group message is not answered; a customer reads "system", not "portal"');
+  {
+    const wh = require('../src/integrations/whapi');
+    const was = { g: process.env.WHAPI_GROUP_ID, t: process.env.WHAPI_TOKEN };
+    process.env.WHAPI_GROUP_ID = '120363000000184000';
+    process.env.WHAPI_TOKEN = 'smoke';
+    const got = wh.messagesOf({ messages: [{ id: 'del1', from: '919000018401', from_name: 'Anil', chat_id: '120363000000184000@g.us', type: 'action', action: { type: 'delete', target: 'msgYeChahiye' } }] });
+    process.env.WHAPI_GROUP_ID = was.g === undefined ? '' : was.g;
+    process.env.WHAPI_TOKEN = was.t === undefined ? '' : was.t;
+    check("Whapi's delete comes through, with the message deleted", got.length === 1 && got[0].deleted === 'msgYeChahiye' && got[0].sender === '919000018401', JSON.stringify(got));
+    const drop = require('../src/wa/relayPoller')._dropFromBurst;
+    let done = 0;
+    const bursts = new Map([['g~a', { items: [{ w: { id: 'm1' }, done: () => done++ }, { w: { id: 'msgYeChahiye' }, done: () => done++ }], first: Date.now(), timer: null }]]);
+    const gone = drop(bursts, 'g~a', 'msgYeChahiye');
+    check('...it leaves the wait, the rest stays', gone && gone.w.id === 'msgYeChahiye' && bursts.get('g~a').items.length === 1 && bursts.get('g~a').items[0].w.id === 'm1');
+    const last = drop(bursts, 'g~a', 'm1');
+    check('...the last one out ends the wait', last && !bursts.has('g~a') && drop(bursts, 'g~a', 'nope') === null);
+    const tn = require('../src/core/teamNames');
+    const GRP = 'wag-120363000000184001@whapi';
+    const card = '🔁 *Similar part no. found* — not on the portal as written\n❌ *Portal pe nahi mila*\nDealer Portal abhi jawab nahi de raha';
+    const toCustomer = tn.forReader(card, GRP);
+    check('a customer group reads "system", never "portal"', !/portal/i.test(toCustomer) && /not on the system as written/.test(toCustomer) && /System pe nahi mila/.test(toCustomer), toCustomer);
+    const STAFF = (config.salesTeamNumbers || [])[0];
+    check('...our own people still read "portal"', !STAFF || tn.forReader(card, STAFF + '@cloud') === card);
+  }
+
+  // [180e] Founder, 7 Dec, Bansal Auto Parts review: on 29 Oct Whapi refused the Draft SO PDF, its caption went alone
+  // ("Draft SO bhej diya" with no PDF) and the bot then said "Draft SO upar bheja hai".
+  console.log('\n[180e] "Draft SO bhej diya" only when the PDF went');
+  {
+    const cd185 = require('../src/core/cartDraft');
+    const order = { id: 'ORD-18501', chatId: 'wag-120363000000185000@whapi', lines: [{ partNo: 'P185', qty: 2, available: 5, rate: 100, mrp: 150, source: 'portal' }] };
+    store.orders().push(order);
+    const posted = [];
+    const refuses = { transport: { sendDocument: async (to, buf, name, mime, caption, opts) => (posted.push({ caption, opts }), null) } };
+    let d = await cd185.send(refuses, order.chatId, order, { customer: { name: 'Sample 185' } });
+    check('a refused PDF is not "sent", and the file is asked for strictly (no caption alone)', d.lines.length === 1 && d.sent === false && posted[0] && posted[0].opts && posted[0].opts.strict === true, JSON.stringify({ d, posted }));
+    check('...the lines in words never say it was sent', !/bhej diya|upar bheja/i.test(cd185.TEXT.inWords(false) + cd185.TEXT.inWords(true)) && /Sahi hai\?/.test(cd185.TEXT.inWords(false)));
+    const goes = { transport: { sendDocument: async () => 'wamid-185' } };
+    d = await cd185.send(goes, order.chatId, order, { customer: { name: 'Sample 185' } });
+    check('...a PDF that went is sent', d.sent === true);
+    // Whapi itself: refused with strict, nothing else goes; without it, the words at least.
+    const wh185 = require('../src/integrations/whapi');
+    const was185 = { g: process.env.WHAPI_GROUP_ID, t: process.env.WHAPI_TOKEN, f: global.fetch };
+    process.env.WHAPI_GROUP_ID = '120363000000185000';
+    process.env.WHAPI_TOKEN = 'smoke';
+    const calls = [];
+    global.fetch = async (u) => (calls.push(String(u)), { ok: false, status: 402, json: async () => ({ error: 'trial limit' }) });
+    try {
+      const strictId = await wh185.sendFile('120363000000185000', Buffer.from('pdf'), 'application/pdf', 'Draft SO - Sample 185.pdf', 'Draft SO bhej diya', 'document', { strict: true, plain: true });
+      const strictCalls = calls.length;
+      calls.length = 0;
+      await wh185.sendFile('120363000000185000', Buffer.from('pdf'), 'application/pdf', 'Draft SO - Sample 185.pdf', 'Draft SO bhej diya', 'document', { plain: true });
+      check('Whapi: a refused file with strict posts nothing else', strictId === null && strictCalls === 1 && calls.some((u) => /messages\/text/.test(u)), JSON.stringify({ strictId, strictCalls, calls }));
+    } finally {
+      global.fetch = was185.f;
+      process.env.WHAPI_GROUP_ID = was185.g === undefined ? '' : was185.g;
+      process.env.WHAPI_TOKEN = was185.t === undefined ? '' : was185.t;
+    }
+  }
+
+  // [180f] Founder, 7 Dec, all customer groups ("Fix 1–4"): seven photos answered as four albums, four or five
+  // "check kar raha hoon" in a row, and a staff phone on no list read as the customer in 15 groups.
+  console.log('\n[180f] photos on their way are one album; "check kar raha hoon" once; a number in many customers\' groups is ours');
+  {
+    // 1. The album waits while photos of the chat are still on their way in (wa/relayPoller counts them).
+    const pend186 = require('../src/core/mediaPending');
+    process.env.PHOTO_ALBUM_WAIT_MS = '40';
+    const ab186 = new CustomerBot();
+    const asked186 = [];
+    ab186.answerRead = async (m, text, att) => (asked186.push(att), true);
+    const chat186 = 'wag-120363000000186000@whapi';
+    const mm186 = (n) => ({ chatId: chat186, from: '919811100186', id: 'p186-' + n });
+    pend186.add(chat186, 2);
+    ab186.collectPhoto(mm186(1), '', { kind: 'photo', lines: [{ item: 'A186', qty: 1 }] }, async () => true, (en) => en);
+    await new Promise((r) => setTimeout(r, 140));
+    check('the album waits while two more photos are still on their way', asked186.length === 0, asked186);
+    pend186.done(chat186);
+    ab186.collectPhoto(mm186(2), '', { kind: 'photo', lines: [{ item: 'B186', qty: 1 }] }, async () => true, (en) => en);
+    pend186.done(chat186);
+    ab186.collectPhoto(mm186(3), '', { kind: 'photo', lines: [{ item: 'C186', qty: 1 }] }, async () => true, (en) => en);
+    await new Promise((r) => setTimeout(r, 160));
+    check('...then all three answered once, together', asked186.length === 1 && asked186[0].album === 3 && pend186.count(chat186) === 0, asked186);
+    process.env.PHOTO_ALBUM_WAIT_MS = '0';
+
+    // 2. "Ek minute" once per chat, however many slow turns run.
+    const ag186 = require('../src/agent');
+    const cfg186 = require('../src/config');
+    const was186 = { handle: ag186.handle, hold: cfg186.agent.holdingAfterMs };
+    cfg186.agent.holdingAfterMs = 20;
+    ag186.handle = async () => (await new Promise((r) => setTimeout(r, 70)), { handled: true });
+    const said186 = [];
+    try {
+      const turn = (chat) => ab186.askAgent({ chatId: chat, from: chat.split('@')[0], id: null, body: 'skid plate', receivedAt: Date.now() }, 'skid plate', async (x) => (said186.push({ chat, x }), true), (en, hi) => hi);
+      await turn('919811100187@cloud');
+      await turn('919811100187@cloud');
+      await turn('919811100188@cloud');
+    } finally {
+      ag186.handle = was186.handle;
+      cfg186.agent.holdingAfterMs = was186.hold;
+    }
+    const holds186 = said186.filter((s) => /check kar raha hoon/.test(s.x));
+    check('"Ek minute ji, check kar raha hoon" once for a chat, not once per slow turn', holds186.filter((s) => s.chat === '919811100187@cloud').length === 1, said186);
+    check('...another chat still hears it', holds186.some((s) => s.chat === '919811100188@cloud'), said186);
+
+    // 3. A number in the groups of four or more customers is our team, on no list or not.
+    const gm186 = require('../src/core/groupMembers');
+    gm186._team({ 9811100190: 4, 9811100191: 1 });
+    check('in the groups of 4 customers: ours', (await gm186.inManyCustomerGroups('919811100190')) === true);
+    check('...in one customer\'s group: the customer', (await gm186.inManyCustomerGroups('919811100191')) === false);
+    gm186._reset();
+  }
+
+  // [180g] Founder, 7 Dec, "Fix 8": the Technic group read our account card (agent, "Credit control: BLOCKED",
+  // overdue); Motorrific read "Hamari team (Accounts Team,, Ujjwal)"; every Hinglish chat read "comes in about 7 days".
+  console.log('\n[180g] a customer\'s group never reads our account card; stock lines in Hinglish');
+  {
+    const gc187 = require('../src/core/groupCustomer');
+    const so187 = require('../src/core/salesOrder');
+    const G187 = 'wag-120363000000187000@whapi';
+    gc187.set(G187, { found: true, buyerId: 18701, name: 'Sample Motors 187', phone: '919811100187' }, 'smoke');
+    const row187 = { id: 18701, name: 'Sample Motors 187', gst_no: '07AAAAA0000A1Z5', phone: '9811100187', address: 'Shop 1, Karol Bagh, Delhi', credit_limit: 50000, credit_days: 7, balance: 12000 };
+    const card187 = await so187.customerCard(row187, (en, hi) => hi, { viewer: '919800000777', chatId: G187 });
+    check('in the customer\'s own group: who the account is, nothing of ours', /\*Sample Motors 187\*/.test(card187) && /GST: 07AAAAA0000A1Z5/.test(card187) && !/Credit|Agent|Due|Discount|BLOCKED|Overdue|Home branch/i.test(card187), card187);
+    const staffCard187 = await so187.customerCard(row187, (en, hi) => hi, { viewer: '919800000777', chatId: '919800000777@cloud' });
+    check('...to our person in their own chat: the full card as before', /Agent:/.test(staffCard187) && /Credit control/.test(staffCard187), staffCard187);
+    const rw187 = require('../src/core/readerWords');
+    check('"comes in about 7 days" reads in Hinglish', rw187.hinglish('1. *X1* — ❌ Not available — comes in about 7 days. — MRP Rs.1550', G187) === '1. *X1* — ❌ Abhi stock mein nahi — lagbhag 7 din mein aa jayega. — MRP Rs.1550');
+    check('...and the partial line, the same numbers', rw187.hinglish('🟡 Partially available — 3 of 5 in stock now, the other 2 in about 7 days.', G187) === '🟡 5 mein se 3 abhi stock mein, baaki 2 lagbhag 7 din mein.');
+    process.env.ALWAYS_HINGLISH = 'false';
+    require('../src/core/lang').set('919811100188@cloud', 'en');
+    check('...an English chat keeps the English', /comes in about 7 days/.test(rw187.hinglish('❌ Not available — comes in about 7 days.', '919811100188@cloud')));
+    delete process.env.ALWAYS_HINGLISH;
+  }
+
   // [181] Founder, 3 Nov, Seema Pandey, ORD-1629: a cancel reaches an order waiting for approval.
   console.log('\n[180b] an advance order nobody agreed to; our cost is never told to a customer');
   {

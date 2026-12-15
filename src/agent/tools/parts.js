@@ -43,8 +43,16 @@ const lookupKnownPart = tool(
     if (!asked) return none('nothing was asked for');
 
     // 1. a phrase somebody already taught us, or a size out of a learned range
+    // A LEARNED ANSWER IS HELD TO WHAT THEY ASK (founder, 15 Dec; live: "Cartrend engine oil 5w30 3.5 ltr" answered with
+    // the IDEMITSU oil an agent had picked the day before). Brand, grade, size or MRP not matching: not used, searched.
+    const spec = require('../../core/partSpec');
     const alias = knowledge.lookupAlias(asked);
-    if (alias) return found(alias, null, 'learned earlier');
+    if (alias) {
+      const off = await spec.verifyPart(asked, alias).catch(() => null);
+      if (!off) return found(alias, null, 'learned earlier');
+      store.log('part-spec', `"${asked.slice(0, 50)}": learned ${alias} not used — ${spec.whyNot(off.wrong)}`);
+      return none('what was learned for these words does not match what they asked (' + spec.whyNot(off.wrong) + ') — search with find_part');
+    }
 
     // 2. a learned range that needs the size naming — "Cartend wiper blade"
     //    with no number. Shown, never guessed at.
@@ -73,6 +81,11 @@ const lookupKnownPart = tool(
     //    customer named.
     const recalled = await partsIndex.recall(asked).catch(() => null);
     if (recalled && recalled.partNo) {
+      const off = await require('../../core/partSpec').verifyPart(asked, recalled.partNo, recalled.name).catch(() => null);
+      if (off) {
+        store.log('part-spec', `"${asked.slice(0, 50)}": recalled ${recalled.partNo} not used — ${require('../../core/partSpec').whyNot(off.wrong)}`);
+        return none('the closest thing taught before does not match what they asked — search with find_part');
+      }
       // Taught under this wording too, so the next one is the free exact hit
       // at step 1 rather than another embedding call.
       knowledge.learnAlias(asked, recalled.partNo, 'memory', { partName: recalled.name });
@@ -198,12 +211,53 @@ function partsInList(description) {
 // runs the whole hunt (core/partHunt): our own knowledge, then — when that
 // cannot understand it — the web, three rounds at most, a round with no
 // signal ending it early. The expert is only reachable afterwards.
+// A CODE'S VARIANTS, BY THE WORDS WRITTEN BESIDE IT (founder, 11 Dec). Variants are the portal numbers that are the code
+// itself or the code, a space / dash / #, then words ("CT002", "CT002 THROTTLE BODY 500ML") — never a longer number that
+// only starts with it ("CT002128" is another part). A size written ("500 ml", "3.5 ltr", "16 inch") must be in the
+// variant; a variant with a different size is out. The winner must fit their words better than the bare code does.
+// -> the row, or null (the bare code, or nothing clear).
+const SIZE_RE = /(\d+(?:\.\d+)?)\s*(ml|ltrs?|litres?|liters?|l|kg|kgs|gms?|g|mm|inch(?:es)?|in)\b/gi;
+const UNIT = (u) => { u = u.toLowerCase(); if (/^(l|ltrs?|litres?|liters?)$/.test(u)) return 'L'; if (/^(gms?|g)$/.test(u)) return 'G'; if (/^kgs?$/.test(u)) return 'KG'; if (/^(inch(es)?|in)$/.test(u)) return 'IN'; return u.toUpperCase(); };
+const sizesIn = (t) => [...String(t || '').matchAll(SIZE_RE)].map((m) => Number(m[1]) + UNIT(m[2]));
+function bestVariant(code, description, rows) {
+  const norm = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const c = norm(code);
+  const fam = (rows || []).filter((r) => {
+    const p = String(r.partNo || '').toUpperCase().trim();
+    if (norm(p) === c) return true;
+    const i = p.indexOf(String(code).toUpperCase().trim());
+    return i === 0 && /^[\s\-#_/]/.test(p.slice(String(code).trim().length));
+  });
+  if (fam.length < 2) return null;
+  const at = String(description || '').toUpperCase().indexOf(String(code).toUpperCase().trim());
+  const rest = at < 0 ? String(description || '') : String(description).slice(0, at) + ' ' + String(description).slice(at + String(code).trim().length);
+  const want = sizesIn(rest);
+  const words = rest.replace(SIZE_RE, ' ').toUpperCase().split(/[^A-Z0-9]+/).filter((w) => w.length >= 3);
+  const score = (r) => {
+    const text = String(r.partNo || '') + ' ' + String(r.name || '');
+    const has = sizesIn(text);
+    if (want.length && has.length && !want.some((w) => has.includes(w))) return -1; // a different size
+    const sizeHit = want.filter((w) => has.includes(w)).length;
+    const hay = norm(text);
+    return sizeHit * 10 + words.filter((w) => hay.includes(w)).length;
+  };
+  const ranked = fam.map((r) => ({ r, s: score(r) })).sort((a, b) => b.s - a.s);
+  const bare = ranked.find((x) => norm(x.r.partNo) === c);
+  const top = ranked[0];
+  if (!top || top.s <= 0 || norm(top.r.partNo) === c) return null;
+  if (ranked[1] && ranked[1].s === top.s) return null; // two fit as well: not clear
+  if (bare && bare.s >= top.s) return null;
+  return top.r;
+}
+
 const findPart = tool(
   async ({ description, vehicle, carUnknown }, cfg) => {
     const held = require('./staffOrders').customerFirst(cfg);
     if (held) return held;
     const { contextFrom } = require('../context');
     const ctx = contextFrom(cfg);
+    // Searched in their words, not in a name the assistant guessed (core/ownWords).
+    description = require('../../core/ownWords').forSearch(description, { chatId: ctx.chatId, body: (((cfg && cfg.configurable) || {}).message || {}).body });
     const cars = require('../../core/vehicle');
     const hunt = require('../../core/partHunt');
     // The car they named is this chat's car from now on (asked once a chat).
@@ -259,9 +313,23 @@ const findPart = tool(
     const written = words.filter((w) => require('../../core/partish').isPartNumber(w));
     const sameNo = (a, b) => String(a || '').toUpperCase().replace(/[^A-Z0-9]/g, '') === String(b || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     const packed = require('../../core/partish').packNumberIn(description);
+    // THE WHOLE TEXT IS THE PART NUMBER (founder, 11 Dec; live 10 Dec, Surender: "CT002 THROTTLE BODY 500ML" is the
+    // portal's number for the 500 ml can, "CT002" alone the 150 ml one — the code in it won, three times).
+    if (written.length >= 1 && words.length > 1) {
+      const whole = String(description).trim();
+      const rows = ((await require('../../integrations/dealerPortal').searchByName(whole, 3).catch(() => null)) || {}).top || [];
+      const exact = rows.find((r) => sameNo(r.partNo, whole));
+      if (exact) return JSON.stringify({ result: 'found', parts: [{ partNo: exact.partNo, name: exact.name, how: 'the number they wrote' }], nextStep: `This is the number they wrote, whole, and it is on the portal as "${String(exact.name || '').slice(0, 80)}". Call check_stock_and_price on "${exact.partNo}" exactly as written, spaces and all.` });
+    }
     if ((written.length === 1 && words.length > 1) || (packed && words.length > 1)) {
       const asNumber = packed || written[0];
-      const rows = ((await require('../../integrations/dealerPortal').searchByName(asNumber, 3).catch(() => null)) || {}).top || [];
+      const rows = ((await require('../../integrations/dealerPortal').searchByName(asNumber, 15).catch(() => null)) || {}).top || [];
+      // THE VARIANT THEIR WORDS NAME (founder, 11 Dec: "don't make this fix only for this part — whenever anyone gives a
+      // part name like this, bot know"). The portal keeps variants of one code as "<code> <words>" ("CT002" 150 ml,
+      // "CT002 THROTTLE BODY 500ML" 500 ml). When the words written beside the code ("CT002 500 ml") fit one variant
+      // better than the bare code — a size they wrote that the bare code does not have — that variant is their part.
+      const variant = bestVariant(asNumber, description, rows);
+      if (variant) return JSON.stringify({ result: 'found', parts: [{ partNo: variant.partNo, name: variant.name, how: 'the variant of the code their words name' }], nextStep: `They wrote ${asNumber} with "${String(description).slice(0, 60)}"; the portal's variant that fits those words is "${variant.partNo}" (${String(variant.name || '').slice(0, 80)}). Call check_stock_and_price on "${variant.partNo}" exactly as written, spaces and all.` });
       const exact = rows.find((r) => sameNo(r.partNo, asNumber));
       if (exact) return JSON.stringify({ result: 'found', parts: [{ partNo: exact.partNo, name: exact.name, how: 'the number they wrote' }], nextStep: `This is the number they wrote, and it is on the portal as "${String(exact.name || '').slice(0, 80)}". Call check_stock_and_price on it. If what they called it ("${String(description).slice(0, 60)}") does not fit that name, say so in one line and ask if it is their part.` });
     }
@@ -275,7 +343,33 @@ const findPart = tool(
         return JSON.stringify({ result: 'options', parts: list.map((c, i) => ({ sno: i + 1, ...c })), searched: 'the portal', totalFound: pieces.matches + pieces.more, nextStep: list.length >= 2 ? OPTIONS_STEP : ONE_STEP });
       }
     }
-    const res = await hunt.hunt({ chatId: ctx.chatId, phrase: description, vehicle, customer: ctx.customer });
+    // THE ASK READ IN DETAIL FIRST (founder, 15 Dec: "normalize the part … search on dealer portal … match with that
+    // normalize part … check product variant, brand, qty, mrp"). Gemini reads brand / grade / size / qty / MRP; the portal
+    // is searched with it and only parts that match are kept. None match: the usual hunt, its answers held to the same
+    // check — a part of another brand, grade, size or MRP is never offered as theirs.
+    const partSpec = require('../../core/partSpec');
+    const spec = await partSpec.read(description).catch(() => null);
+    const specHeld = partSpec.checkable(spec);
+    let res = null;
+    let notMatching = [];
+    if (specHeld) {
+      const good = await partSpec.search(spec).catch(() => []);
+      if (good.length) {
+        res = { status: 'found', candidates: good.slice(0, 6).map((r) => ({ partNo: r.partNo, name: r.name, how: 'matches ' + partSpec.describe(spec) })), rounds: [{ round: 0, source: 'portal, read as ' + partSpec.describe(spec), confidence: 'high' }], webCandidates: [] };
+        store.log('part-spec', `"${String(description).slice(0, 50)}": ${good.length} matching on the portal — ${good.slice(0, 3).map((r) => r.partNo).join(', ')}`);
+      }
+    }
+    if (!res) {
+      res = await hunt.hunt({ chatId: ctx.chatId, phrase: description, vehicle, customer: ctx.customer });
+      if (specHeld && res.candidates.length) {
+        const k = await partSpec.keepMatching(spec, res.candidates).catch(() => ({ kept: res.candidates, dropped: [] }));
+        if (k.dropped.length) {
+          notMatching = k.dropped.map((d) => ({ partNo: d.partNo, name: d.name, differs: partSpec.whyNot(d.wrong) }));
+          store.log('part-spec', `"${String(description).slice(0, 50)}": dropped ${notMatching.map((d) => d.partNo + ' (' + d.differs + ')').join('; ').slice(0, 250)}`);
+          res = { ...res, candidates: k.kept, status: k.kept.length ? res.status : 'nothing' };
+        }
+      }
+    }
     if (written.length === 1 && res.candidates.length && !res.candidates.some((c) => sameNo(c.partNo, written[0]))) require('../../core/partOptions').noteInstead(ctx.chatId, res.candidates.map((c) => c.partNo), written[0]);
     const tried =res.rounds.map((r) => `round ${r.round}: ${r.source} — ${r.confidence}`).join('; ');
     const list = res.candidates.map((c) => ({ partNo: c.partNo, name: c.name, how: c.how }));
@@ -334,6 +428,15 @@ const findPart = tool(
     if (res.status === 'not_carried') {
       return JSON.stringify({ result: 'not_carried', searched: tried, nextStep: 'We were told before that we do not carry this. Tell them so, politely; no person needs asking.' });
     }
+    if (notMatching.length) {
+      return JSON.stringify({
+        result: 'nothing',
+        askedFor: partSpec.describe(spec),
+        searched: tried,
+        closestButDifferent: notMatching,
+        nextStep: 'Nothing on the portal matches what they asked (' + partSpec.describe(spec) + '). Do NOT add any part. Tell them in one line what we do have and how it differs (the brand, grade, size or MRP in closestButDifferent), and ask if they want that instead; if they do not, ask_a_person.',
+      });
+    }
     return JSON.stringify({
       result: 'nothing',
       searched: tried,
@@ -347,7 +450,7 @@ const findPart = tool(
       'Find a part the customer DESCRIBED or named, when you do not already have its exact part number. ONE PART PER CALL: a message asking for several parts ("alloys for Fronx, Baleno and Scorpio, steering and parcel tray") is several calls, one per part and car, made together in the same turn — never the whole list in one description. One call runs the whole search: what our team taught, the web (its part numbers checked on the portal, by number and by name), then our catalogue. ' +
       'Returns "need_vehicle" (ask which car first — registration number, else make, model, year), "found", "options" (several — they choose), "not_carried", "unverified" (the portal could not be checked — never say unavailable), or "nothing". ALWAYS call this before ask_a_person for any part question: the specialist is only reachable after it, and only when it found nothing or the customer has said what it found is not theirs.',
     schema: z.object({
-      description: z.string().describe('what the customer is after, in their own words, e.g. "Brezza 2019 ka cabin filter"'),
+      description: z.string().describe('what the customer is after, in their own words, e.g. "Brezza 2019 ka cabin filter". Never a name they did not write: "8000 perfomax 5w40" stays "8000 perfomax 5w40", never "8000 X-cess"'),
       vehicle: z.string().optional().describe('the car and year if they said, e.g. "Swift 2018 petrol"'),
       carUnknown: z.boolean().optional().describe('true only when they have said they do not know the car / cannot tell'),
     }),
@@ -391,7 +494,7 @@ const findParts = tool(
     description:
       'Search SEVERAL described items at once — every line of a list that names a part in words instead of a part number ("ABRO oil treatment", "Cartrend wiper blade 14 number", "16 number", …). One call for all of them; never one find_part per line. A list\'s part numbers do not go here: they go straight into add_to_order (staff) or resolve_order_list (customers), all in one call.',
     schema: z.object({
-      items: z.array(z.object({ description: z.string().describe('the item in their words, with its brand and size, e.g. "Cartrend wiper blade 14 inch"'), qty: z.number().optional(), anyCar: z.boolean().optional().describe('true when it fits any car — car care, additives, oils, cleaners, a wiper or bulb by size, a horn') })).describe('every described item of the list'),
+      items: z.array(z.object({ description: z.string().describe('the item in their words, with its brand and size, e.g. "Cartrend wiper blade 14 inch" — never a name they did not write ("perfomax" never becomes "X-cess")'), qty: z.number().optional(), anyCar: z.boolean().optional().describe('true when it fits any car — car care, additives, oils, cleaners, a wiper or bulb by size, a horn') })).describe('every described item of the list'),
       vehicle: z.string().optional().describe('the car, if the whole list is for one car'),
     }),
   },

@@ -35,7 +35,8 @@ async function saidYes(m, o, ctx, questionText = null, about = null) {
   if (!m) return false;
   if (m.buttonId) return advanceOrders.readReply('', m.buttonId) === 'yes';
   if (m.hasMedia && !['ptt', 'audio'].includes(m.mediaType)) return false;
-  const said = String(m.body || '').trim();
+  // A voice note's words too (founder, 14 Dec: "also voice note work"; pipeline/media keeps them on the message).
+  const said = String(m.body || '').trim() || String(m._transcript || '').trim();
   if (!said || said.split(/\s+/).length > 12) return false;
   const read = await require('../../core/replyReader')
     .readFormReply({

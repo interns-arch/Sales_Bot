@@ -242,7 +242,9 @@ function looksLikeList(text) {
 function parseLinesBlock(rawText) {
   // Applied to TYPED messages too, not only to what came off a photo:
   // customers copy the spaced form straight off the label into a message.
-  const text = joinSpacedPartNumbers(rawText);
+  // "PART=10 pc" / "PART =2PC": "=" between a part and its quantity reads as a space, like "-" and "x"
+  // (founder, 11 Dec; live, Seema's Bhatia Auto list: every "=" quantity became 1).
+  const text = joinSpacedPartNumbers(String(rawText == null ? '' : rawText).replace(/([A-Za-z0-9])\s*=\s*(?=\d)/g, '$1 '));
   // Scan tokens when a line holds two or more part numbers (the line parser
   // would glue them into one nonsense item), or when a quantity is written
   // BEFORE the part ("10pcs timing seal 16141M68K00") — the line parser reads
@@ -560,6 +562,8 @@ async function geminiJson(system, user, { modelName, tools, timeoutMs, feature: 
           systemInstruction: system ? { parts: [{ text: String(system) }] } : undefined,
           contents: [{ parts }],
           ...(tools ? { tools } : {}),
+          // The same message is read the same way each time (founder, 7 Dec).
+          generationConfig: { temperature: 0 },
         }),
         signal: AbortSignal.timeout(timeoutMs || g.timeoutMs),
       });
@@ -760,6 +764,10 @@ function sanitizeOrderLines(lines, rawText) {
     // "Which vehicle?" about a part number sitting in the photo.
     .map((l) => (l && l.item ? { ...l, item: joinSpacedPartNumbers(l.item) } : l))
     .map((l) => (l && l.means != null ? { ...l, means: String(l.means).replace(/\s+/g, ' ').trim().slice(0, 120) || undefined } : l))
+    // A NAME GIVEN ONLY AS "means" (7 Dec, live: Ronak's handwritten list, "Thar fender Gliding - 5 set" and five more —
+    // the model left every "item" empty and put the name in "means", so all six were dropped and he was told no part
+    // number was found). The meaning stands in for what was written.
+    .map((l) => (l && !String(l.item || '').trim() && l.means ? { ...l, item: l.means } : l))
     // A photo of a box label carries a part number and no quantity at all.
     // Dropping those lines threw the part away; the quantity is the thing
     // that is missing, and the bot asks for it.
@@ -825,6 +833,7 @@ const VISION_PROMPT =
   // HANDWRITTEN NAMES IN DEALER SPELLING (5 Dec, live: Ronak's photo for Gautam Moters, "Wagnor 69R staring Asb",
   // "Eritqa 2199 MRP Disped", "Wagnor K siriz monting" — all 8 lines searched as written, none found). The model
   // says what the line MEANS in catalogue words; the search uses that, the agent still sees what was written.
+  '"item" is ALWAYS what is written on the line — the part number, or the part name in the words written — never empty. ' +
   'A line that names a part in WORDS (no part number): also give "means" — the same part in plain ' +
   'catalogue English, spelling and dealer/Hindi words made right (e.g. "Wagnor 69R staring Asb" -> ' +
   '"WagonR 69R steering assembly", "Eritqa 2199 MRP Disped" -> "Ertiga disc pad MRP 2199", "monting" -> ' +
@@ -1016,7 +1025,7 @@ async function readContactCard(base64, mediaType) {
     const res = await fetch(url + '?key=' + encodeURIComponent(g.apiKey), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents: [{ parts: [{ text: CARD_PHOTO_PROMPT }, { inline_data: { mime_type: mediaType || 'image/jpeg', data: base64 } }] }] }),
+      body: JSON.stringify({ contents: [{ parts: [{ text: CARD_PHOTO_PROMPT }, { inline_data: { mime_type: mediaType || 'image/jpeg', data: base64 } }] }], generationConfig: { temperature: 0 } }),
       signal: AbortSignal.timeout(g.timeoutMs),
     });
     if (!res.ok) {
@@ -1031,6 +1040,44 @@ async function readContactCard(base64, mediaType) {
     return JSON.parse(json[0]);
   } catch (e) {
     store.log('ai', 'card photo read failed: ' + String((e && e.message) || e).slice(0, 100));
+    return null;
+  }
+}
+
+// THE ANSWER TO OUR QUESTION, IN A PHOTO (founder, 8 Dec: "if bot ask any question and agent/customer give answer in
+// image ... bot read and find the answer ... if he not find then tell"; live, Anil Kumar Sahani: the customer's email
+// came as a photo and was passed over). -> { found, value } or null when the model could not be asked.
+async function readAnswerPhoto(base64, mediaType, { question, wants }) {
+  const g = config.gemini;
+  if (!g.apiKey || !base64) return null;
+  const prompt =
+    'We asked this question: "' + String(question || '').slice(0, 300) + '"\n' +
+    'What the answer must be: ' + String(wants || '').slice(0, 600) + '\n' +
+    'The reply came as this image (a screenshot, a photo of a paper, a card, a chat). Find the answer to OUR question in it, written exactly as it appears. ' +
+    'Do not guess or make up anything: if the image does not clearly show it, it is not found. ' +
+    'Reply with JSON only: {"found": true|false, "value": "the answer exactly as written, or empty"}';
+  try {
+    const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(g.visionModel) + ':generateContent';
+    const res = await fetch(url + '?key=' + encodeURIComponent(g.apiKey), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mediaType || 'image/jpeg', data: base64 } }] }], generationConfig: { temperature: 0 } }),
+      signal: AbortSignal.timeout(g.timeoutMs),
+    });
+    if (!res.ok) {
+      require('./llmUsage').record({ feature: 'answer photo', model: g.visionModel, ok: false });
+      throw new Error('HTTP ' + res.status);
+    }
+    const data = await res.json();
+    require('./llmUsage').record({ feature: 'answer photo', model: g.visionModel, ...require('./llmUsage').fromGemini(data) });
+    const text = (((data.candidates || [])[0] || {}).content?.parts || []).map((p) => p.text || '').join('');
+    const json = text.match(/\{[\s\S]*\}/);
+    if (!json) throw new Error('no JSON in the reply');
+    const r = JSON.parse(json[0]);
+    const value = String((r && r.value) || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+    return { found: Boolean(r && r.found && value), value };
+  } catch (e) {
+    store.log('ai', 'answer photo read failed: ' + String((e && e.message) || e).slice(0, 100));
     return null;
   }
 }
@@ -1053,6 +1100,7 @@ async function readGstPhoto(base64, mediaType) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [{ parts: [{ text: GST_PHOTO_PROMPT }, { inline_data: { mime_type: mediaType || 'image/jpeg', data: base64 } }] }],
+          generationConfig: { temperature: 0 },
         }),
         signal: AbortSignal.timeout(g.timeoutMs),
       });
@@ -1096,6 +1144,7 @@ async function readShopPhoto(base64, mediaType) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [{ parts: [{ text: SHOP_PHOTO_PROMPT }, { inline_data: { mime_type: mediaType || 'image/jpeg', data: base64 } }] }],
+          generationConfig: { temperature: 0 },
         }),
         signal: AbortSignal.timeout(g.timeoutMs),
       });
@@ -1166,7 +1215,7 @@ async function readPaymentPhoto(base64, mediaType) {
       res = await fetch(url + '?key=' + encodeURIComponent(g.apiKey), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents: [{ parts: [{ text: PAYMENT_PHOTO_PROMPT }, { inline_data: { mime_type: mediaType || 'image/jpeg', data: base64 } }] }] }),
+        body: JSON.stringify({ contents: [{ parts: [{ text: PAYMENT_PHOTO_PROMPT }, { inline_data: { mime_type: mediaType || 'image/jpeg', data: base64 } }] }], generationConfig: { temperature: 0 } }),
         signal: AbortSignal.timeout(g.timeoutMs),
       });
       if (res.ok || !RETRY_ON.has(res.status)) break;
@@ -1218,7 +1267,7 @@ module.exports = {
   // What the gate chain decided is noted for the shadow log (pipeline/shadow).
   // The result is returned untouched.
   parseCustomerMessage: (...args) => parseCustomerMessage(...args).then((r) => require('../pipeline/shadow').noteGate(r)),
-  parseVendorStock, parseOrderImage, parseLinesBlock, readShopPhoto, readGstPhoto, readContactCard, readPaymentPhoto, matchCatalog, CONFIRM_RE, partNumberIn,
+  parseVendorStock, parseOrderImage, parseLinesBlock, readShopPhoto, readGstPhoto, readContactCard, readAnswerPhoto, readPaymentPhoto, matchCatalog, CONFIRM_RE, partNumberIn,
   _chequeNoOf: chequeNoOf,
   // why the last photo could not be read - written into the chat as a note
   imageNote,

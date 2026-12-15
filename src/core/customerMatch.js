@@ -204,7 +204,7 @@ function rank(name, { phone, extra = [] } = {}) {
     if (closeness < ASK_MODEL_FROM && !remembered) continue;
     const exact = isExact(typedWords, e);
     const score = closeness + (remembered ? REMEMBERED_BOOST : 0) + (isOwn(e.row, phone) ? OWN_BOOST : 0) + (recent[id] ? RECENT_BOOST : 0);
-    out.push({ row: e.row, score, exact, remembered });
+    out.push({ row: e.row, score, closeness, exact, remembered });
   }
   return out.sort((a, b) => b.score - a.score);
 }
@@ -285,10 +285,13 @@ async function find(name, { phone } = {}) {
     // EVERY NAME AS CLOSE AS THE BEST IS SHOWN (founder, 5 Dec: "if two or more customers have the same or similar
     // names, the bot should display all matching customer details"; "Prince Motor" reads the same as M/S Prince Motors
     // #352, Prince Motors #4192 and PRINCE MOTOR COMPANY #7004). The model's pick may narrow the rest, never these.
-    if (a && !clear) {
-      const twins = ranked.filter((x) => x.score >= CLEAR_SCORE && a.score - x.score < CLEAR_GAP);
-      shown = [...twins, ...shown.filter((x) => !twins.includes(x))];
-    }
+    // ...and a REMEMBERED pick no longer hides them (founder, 7 Dec; live, Ronak: "Prince Motor" opened #4192 alone
+    // every time — he had picked it 11 times, so the pick counted as certain and the twins were never looked at). Judged
+    // by the names alone, before the remembered / own / recent boosts; the remembered one stays first.
+    const bestName = ranked.length ? Math.max(...ranked.map((x) => x.closeness || 0)) : 0;
+    const twins = ranked.filter((x) => (x.closeness || 0) >= CLEAR_SCORE && bestName - (x.closeness || 0) < CLEAR_GAP);
+    if (a && clear && twins.length > 1) shown = [a, ...twins.filter((x) => x !== a)];
+    else if (a && !clear) shown = [...twins, ...shown.filter((x) => !twins.includes(x))];
   }
   shown = shown.slice(0, SHOW);
   // Their own customers first.

@@ -213,6 +213,42 @@ const addToOrder = tool(
     for (const i of wanted) if (Number(i.boxes) > 0 && already(i)) i._replace = true;
     const checkQty = (i) => (Number(i.qty) || 1) + (!i._replace && already(i) ? Number(already(i).qty) || 0 : 0);
 
+    // OUR STAFF SENT ONLY THE PART NUMBER (founder, 8 Dec; live, Ronak, J9008562: the model put 1 piece in the cart
+    // and the card said "In stock (1)" with 3 there — the prompt's "never put 1 in for them" was not kept). Nothing
+    // goes in: the part's details with its actual stock, and how many is asked.
+    const msg = ((config && config.configurable) || {}).message || null;
+    const body = String((msg && msg.body) || '');
+    const auto0 = Boolean(((config && config.configurable) || {}).autoCart);
+    const noQty = !auto0 && !wanted.some((i) => Number(i.boxes) > 0) && require('../../core/qtySaid').noQuantity(body, wanted.map((i) => i.partNumber));
+    // A CUSTOMER TOO (founder, 8 Dec: "bot not use default one it ask part qty if they not give already").
+    if (noQty && !(ctx.phone && require('../../core/salesOrder').isSalesPerson(ctx.phone))) {
+      store.log('agent', `${ctx.phone}: ${wanted.map((i) => i.partNumber).join(', ')} sent with no quantity — nothing added, how many asked`);
+      return JSON.stringify({
+        added: false,
+        addedToCart: false,
+        noQuantitySaid: true,
+        needsQuantity: wanted.map((i) => String(i.partNumber).trim()),
+        nextStep: 'NOTHING was added: they sent only the part number, no quantity — never take 1 for them. Ask in ONE short line how many pieces they need ("Kitne piece chahiye?"). With their number, check_stock_and_price again with quantities.',
+      });
+    }
+    if (noQty && ctx.phone) {
+      {
+        store.log('agent', `${ctx.phone}: ${wanted.map((i) => i.partNumber).join(', ')} sent with no quantity — nothing added, stock shown and how many asked`);
+        const details = await require('./staffOrders').partDetails.invoke({ items: wanted.map((i) => ({ partNumber: String(i.partNumber).trim() })) }, config).catch(() => null);
+        let d = {};
+        try {
+          d = JSON.parse(typeof details === 'string' ? details : (details && details.content) || '{}');
+        } catch (_) {}
+        return JSON.stringify({
+          added: false,
+          addedToCart: false,
+          noQuantitySaid: true,
+          ...d,
+          nextStep: 'NOTHING was added: they sent only the part number, no quantity. Paste "show" exactly (its stock is the actual count), then ask in ONE line how many pieces ("Kitne piece chahiye?"). Add only after they say, with that quantity.',
+        });
+      }
+    }
+
     let resolved = [];
     try {
       resolved = await availability.resolve(
@@ -707,7 +743,10 @@ const confirmOrder = tool(
     // Nothing owed and nothing held: the draft SO of this cart first, and the
     // punch only on their "haan" to that same cart.
     // Kalra Motors' group (core/cartDraft.directPunch): no draft — their message goes straight to the punch check.
-    if (selfOrder && !cartDraft.agreed(order) && !cartDraft.directPunch(ctxNow.chatId) && (answer !== 'yes' || !cartDraft.seen(ctxNow.chatId, order))) {
+    // THEIR YES TO A "YOU USUALLY BUY THIS" PITCH (founder, 14 Dec: "if send nudge customer reply bot should proceed and
+    // punch on their yes"; agent/tools/repeatOffer, a cart of only the pitched parts): the same — no draft first.
+    const pitchYes = Boolean(((config && config.configurable) || {}).pitchYes);
+    if (selfOrder && !cartDraft.agreed(order) && !cartDraft.directPunch(ctxNow.chatId) && !pitchYes && (answer !== 'yes' || !cartDraft.seen(ctxNow.chatId, order))) {
       const d = await cartDraft.send(bot, ctxNow.chatId, order, { customer: ctxNow.customer });
       if (d.empty && (await cartDraft.offerAdvance(bot, ctxNow.chatId, order)))
         return JSON.stringify({ placed: false, draftSent: false, advanceAsked: true, formSays: cartDraft.TEXT.advanceAsked, note: 'No part of the cart is in stock, so no SO. The "advance order?" question goes as its own message right after your reply. Say formSays (in their language if they do not write Hinglish); add nothing about the parts.' });
@@ -715,13 +754,13 @@ const confirmOrder = tool(
       return JSON.stringify({
         placed: false,
         draftSent: d.sent,
-        formSays: d.sent ? cartDraft.TEXT.draftAbove : d.lines.map((l, i) => `${i + 1}. ${l.partNo} × ${l.qty}`).join('\n') + '\n\n' + cartDraft.TEXT.draft(d.again),
+        formSays: d.sent ? cartDraft.TEXT.draftAbove : d.lines.map((l, i) => `${i + 1}. ${l.partNo} × ${l.qty}`).join('\n') + '\n\n' + cartDraft.TEXT.inWords(d.again),
         note: 'NOTHING is punched yet — this is only the draft SO. Say formSays (in their language if they do not write Hinglish). Their "haan" → confirm_order answer "yes" (punches and confirms); "nahi" → answer "no"; "cancel" → answer "cancel".',
       });
     }
 
     // THE DRAFT WENT AFTER THEIR MESSAGE (founder, 16 Nov; core/cartDraft.answeredAfter): that message is not its yes.
-    if (selfOrder && !cartDraft.agreed(order) && !cartDraft.answeredAfter(ctxNow.chatId, ((config && config.configurable) || {}).message)) {
+    if (selfOrder && !cartDraft.agreed(order) && !pitchYes && !cartDraft.answeredAfter(ctxNow.chatId, ((config && config.configurable) || {}).message)) {
       store.log('tools', `${ctxNow.chatId}: confirm_order ${order.id} — their message came before the draft SO; not taken as its yes, nothing punched`);
       return JSON.stringify({ placed: false, draftSent: true, formSays: cartDraft.TEXT.draftAbove, note: 'NOTHING is punched. The draft SO went out just now, after their last message, so that message is NOT their answer to the draft. Say formSays (in their language if they do not write Hinglish) and wait for their reply; do not call confirm_order again this turn.' });
     }
@@ -845,11 +884,11 @@ const confirmOrder = tool(
           sentFor: where,
           ...(order.status === 'lossQueued' ? { noRequestYet: true } : {}),
           why: staff && order.status === 'lossQueued'
-            ? 'Loss billing: this order sells below our cost and is NOT punched, and NO approval request exists yet — the Dealer Portal has not taken it; the bot sends it again by itself and the request number comes to this chat once it is made. A separate message says so too. Say only that, in one line — never that it went, was sent or "chala gaya" to anyone, and never give a request number.'
+            ? 'Loss billing: this order sells ' + (require('../../core/lossBilling').belowCost(loss) ? 'below our cost' : 'under the minimum margin (no loss on cost — never call it a loss)') + ' and is NOT punched, and NO approval request exists yet — the Dealer Portal has not taken it; the bot sends it again by itself and the request number comes to this chat once it is made. A separate message says so too. Say only that, in one line — never that it went, was sent or "chala gaya" to anyone, and never give a request number.'
             : staff && !where
-            ? 'Loss billing: this order sells below our cost and is NOT punched, and it could not be sent for approval — the admins have it. Tell them WHICH parts cause it, each as in lossParts, and that they may lower the discount on those parts (reduce_discount) and confirm again. Never call it a technical issue.'
+            ? 'Loss billing: this order sells ' + (require('../../core/lossBilling').belowCost(loss) ? 'below our cost' : 'under the minimum margin (no loss on cost — never call it a loss)') + ' and is NOT punched, and it could not be sent for approval — the admins have it. Tell them WHICH parts cause it, each as in lossParts, and that they may lower the discount on those parts (reduce_discount) and confirm again. Never call it a technical issue.'
             : staff
-            ? `Loss billing: this order sells below our cost and is NOT punched. A separate message follows your reply by itself, naming the parts and that the Finance Department is being asked — say only, in one line, "Company ko loss hora hai is Part Pe, details aa rahi hain"; do not list the parts yourself, and do not say "loss billing", the portal or any name. Never call it a technical issue or a "final check by the team".`
+            ? `Loss billing: this order sells ${require('../../core/lossBilling').belowCost(loss) ? 'below our cost' : 'under the minimum margin (no loss on cost — never call it a loss)'} and is NOT punched. A separate message follows your reply by itself, naming the parts and that the Finance Department is being asked — say only, in one line, "${require('../../core/lossBilling').partLine(loss).hi}, details aa rahi hain"; do not list the parts yourself, and do not say "loss billing", the portal or any name. Never call it a technical issue or a "final check by the team".`
             : 'The order is received and goes through one final check by our team before it is placed; the order number comes as soon as it is placed. Thank them and say exactly that. NEVER mention cost, margin or loss. It is NOT placed yet.',
         });
       }
@@ -953,14 +992,14 @@ const confirmOrder = tool(
       const askerL = ((config && config.configurable) || {}).phone || null;
       if (askerL && require('../../core/salesOrder').isSalesPerson(askerL)) {
         const where = order.status === 'lossPortal' ? `the Dealer Portal for loss billing approval${order.lossPortal && order.lossPortal.requestNumber ? ' (' + order.lossPortal.requestNumber + ')' : ''}` : order.status === 'lossQueued' ? null : 'Prateek Sir for loss billing approval';
-        if (order.status === 'lossQueued') return JSON.stringify({ placed: false, lossBilling: true, noRequestYet: true, lossParts: require('../../core/lossBilling').agentRows(res.loss), why: 'Loss billing: this order sells below our cost and is NOT punched, and NO approval request exists yet — the Dealer Portal has not taken it; the bot sends it again by itself and the request number comes to this chat once it is made. A separate message says so too. Say only that, in one line — never that it went, was sent or "chala gaya" to anyone, and never give a request number.' });
+        if (order.status === 'lossQueued') return JSON.stringify({ placed: false, lossBilling: true, noRequestYet: true, lossParts: require('../../core/lossBilling').agentRows(res.loss), why: 'Loss billing: this order sells ' + (require('../../core/lossBilling').belowCost(res.loss) ? 'below our cost' : 'under the minimum margin (no loss on cost — never call it a loss)') + ' and is NOT punched, and NO approval request exists yet — the Dealer Portal has not taken it; the bot sends it again by itself and the request number comes to this chat once it is made. A separate message says so too. Say only that, in one line — never that it went, was sent or "chala gaya" to anyone, and never give a request number.' });
         return JSON.stringify({
           placed: false,
           lossBilling: true,
           ...(order.lossPortal && order.lossPortal.requestNumber ? { lossRequest: order.lossPortal.requestNumber } : {}),
           lossParts: require('../../core/lossBilling').agentRows(res.loss),
           sentFor: where,
-          why: `Loss billing: this order sells below our cost and is NOT punched. A separate message follows your reply by itself, naming the parts and that the Finance Department is being asked — say only, in one line, "Company ko loss hora hai is Part Pe, details aa rahi hain"; do not list the parts yourself, and do not say "loss billing", the portal or any name. Never call it a technical issue or a "final check by the team".`,
+          why: `Loss billing: this order sells ${require('../../core/lossBilling').belowCost(res.loss) ? 'below our cost' : 'under the minimum margin (no loss on cost — never call it a loss)'} and is NOT punched. A separate message follows your reply by itself, naming the parts and that the Finance Department is being asked — say only, in one line, "${require('../../core/lossBilling').partLine(res.loss).hi}, details aa rahi hain"; do not list the parts yourself, and do not say "loss billing", the portal or any name. Never call it a technical issue or a "final check by the team".`,
         });
       }
       return JSON.stringify({

@@ -178,6 +178,19 @@ async function numberSources(phrase) {
   for (const n of near) if (n.lookalike && !alike.some((a) => normNo(a.partNo) === normNo(n.partNo))) alike.push({ partNo: n.partNo, name: n.name, how: n.how });
   if (alike.length === 1) return { confidence: 'high', candidates: alike };
   if (alike.length > 1) return { confidence: 'medium', candidates: alike.slice(0, OPTIONS_MAX) };
+  // A SHORT NUMBER WITH A LOOK-ALIKE READ WRONG (founder, 7 Dec; live, NOIDA BODY PARTS: a photo list read "71712MS5T",
+  // "71721MS5T", "71711MS5R" — the S is a 5 and the last two characters were not written; all three were "not found").
+  // Each look-alike reading is a stem: the catalogue numbers starting with it are for them to choose, never auto-picked.
+  if (partsIndex.enabled() && want.length >= 8 && /[ODQILSBZG]/.test(want.slice(5))) {
+    const pre = [];
+    for (const r of lookalike.readings(want).slice(1)) {
+      const hits = (await partsIndex.family(r).catch(() => null)) || [];
+      for (const h of hits) {
+        if (h.partNo && normNo(h.partNo).startsWith(r) && !pre.some((p) => normNo(p.partNo) === normNo(h.partNo))) pre.push({ partNo: h.partNo, name: h.name || null, how: `the number starting ${r} (${lookalike.swaps(want, r)} read differently)` });
+      }
+    }
+    if (pre.length && pre.length <= OPTIONS_MAX) return { confidence: 'medium', candidates: pre };
+  }
   const close = rows
     .filter((r) => r.partNo && Math.abs(normNo(r.partNo).length - want.length) <= 2 && distance(normNo(r.partNo), want) <= closeEdits(want))
     .map((r) => ({ partNo: r.partNo, name: r.name || null, how: 'a close part number on the portal' }));
@@ -257,6 +270,11 @@ async function ourSources(phrase, vehicle) {
     if (hit && hit.partNo) return sameKind({ partNo: hit.partNo, name: hit.name || null, how: 'catalogue index' }, (byName && byName.top) || null);
     if (hit && (hit.candidates || []).length) {
       const fitting = hit.candidates.filter((r) => fits(phrase, r));
+      // THE SIZE THEY NAMED, FROM THE PORTAL WHEN THE INDEX HAS NONE OF IT (founder, 7 Dec; live, Amit
+      // Kumar: "Throttle body 500ml cartrend" got the index's 150 ml and 400 ml cans, the portal's two
+      // 500 ml cans were never looked at, and he was told 500 ml is not made). Those come first.
+      const sized = ofSizeAsked(phrase, ((byName && byName.top) || []).filter((r) => r.partNo && fits(phrase, r)));
+      if (sized.length && !ofSizeAsked(phrase, fitting).length) return many([...sized, ...fitting], 'portal catalogue, the size asked');
       if (fitting.length) return many(fitting, 'catalogue index');
       close.push(...hit.candidates.slice(0, OPTIONS_MAX).map((r) => ({ partNo: r.partNo || r.part_no, name: r.name || null, how: 'catalogue index, a near match' })));
     }
@@ -330,7 +348,10 @@ function carriesEveryWord(asked, row) {
   const have = String([row.name, row.partNo || row.part_no, row.brand].filter(Boolean).join(' ')).toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter(Boolean);
   const joined = have.join('');
   const words = require('./partWords');
-  return mine.every((w) => /^\d+$/.test(w)
+  const rowGrades = gradesIn([row.name, row.partNo || row.part_no].filter(Boolean).join(' '));
+  return mine.every((w) => GRADE.test(w)
+    ? rowGrades.has(w)
+    : /^\d+$/.test(w)
     ? have.some((h) => h === w || new RegExp('^' + w + '(inch|in|mm|cm|l|ltr|ml)?$').test(h))
     : words.synonymsOf(w).some((x) => have.some((h) => h === x || (h.length >= 4 && x.length >= 4 && h.slice(0, 4) === x.slice(0, 4))) || (x.length >= 4 && joined.includes(x.replace(/\s+/g, '')))));
 }
@@ -379,6 +400,28 @@ function otherMaker(wanted, row) {
 // words that name something ("takeoff", "eco", "20w40", "900ml" — not "ka",
 // "chahiye", "pcs") appear in its name, number or brand; dealers spell by ear,
 // so the first four letters are enough ("cartend" / "cartrends").
+// AN OIL GRADE IS A WHOLE GRADE (founder, 7 Dec; live, Amit Kumar: "5w40" was found inside "15W40", and a
+// 4000 Protec 15W40 5 L was offered for 8000 Perfomax 5W40 3.5 L). "5W-40" and "5w40" are the same grade.
+const GRADE = /^\d{1,2}w\d{2}$/;
+function gradesIn(text) {
+  const found = String(text || '').toLowerCase().match(/(?<![0-9])\d{1,2}\s*-?\s*w\s*-?\s*\d{2}(?![0-9])/g) || [];
+  return new Set(found.map((g) => g.replace(/[^0-9w]/g, '')));
+}
+
+// The rows of the pack size named in `asked` ("500ml", "23 inch") — read as core/packSize reads it.
+// [] when no size is named, or none has it.
+function ofSizeAsked(asked, rows) {
+  const packSize = require('./packSize');
+  const litres = packSize.litresOf(asked);
+  const size = litres || packSize.inchesOf(asked);
+  if (!size) return [];
+  const read = litres ? packSize.litresOf : packSize.inchesOf;
+  return (rows || []).filter((r) => {
+    const s = read([r.name, r.partNo || r.part_no].filter(Boolean).join(' '));
+    return s && Math.abs(s - size) < 0.001;
+  });
+}
+
 function fits(asked, row) {
   const availability = require('./availability');
   const theirs = [...new Set(availability.distinctiveWords(asked))];
@@ -391,9 +434,13 @@ function fits(asked, row) {
   const joined = have.join('');
   const words = require('./partWords');
   const no = String(row.partNo || row.part_no || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  // Another oil grade is another oil, however many other words fit.
+  const rowGrades = gradesIn([row.name, row.partNo || row.part_no].filter(Boolean).join(' '));
+  if (theirs.some((w) => GRADE.test(w) && rowGrades.size && !rowGrades.has(w))) return false;
   // A model code ("68p") is in the number (17700M68P00); a trade name
   // ("shocker") may be written the catalogue's way ("absorber").
   const hit = theirs.filter((w) => {
+    if (GRADE.test(w)) return rowGrades.has(w);
     const code = words.modelCodeIn(w);
     if (code && no.includes(code)) return true;
     return words.synonymsOf(w).some((s) => have.some((h) => h === s || (h.length >= 4 && s.length >= 4 && h.slice(0, 4) === s.slice(0, 4))) || (s.length >= 4 && joined.includes(s.replace(/\s+/g, ''))));
@@ -942,4 +989,4 @@ function mayEscalate(chatId) {
   };
 }
 
-module.exports = { _taughtGone: taughtGone, _webRound: webRound, OPTIONS_MAX, _relatedOnPortal: relatedOnPortal, hunt, completeNumber, fragmentIn, note, last, optionsFor, mayEscalate, isNumberQuery, codeSizeOf, MAX_ROUNDS, BACKOFF_MS, _ourSources: ourSources, _REJECTED: REJECTED, _namesTheProduct: namesTheProduct, _carriesEveryWord: carriesEveryWord, _otherMaker: otherMaker };
+module.exports = { _fits: fits, _carriesEveryWord: carriesEveryWord, _taughtGone: taughtGone, _webRound: webRound, OPTIONS_MAX, _relatedOnPortal: relatedOnPortal, hunt, completeNumber, fragmentIn, note, last, optionsFor, mayEscalate, isNumberQuery, codeSizeOf, MAX_ROUNDS, BACKOFF_MS, _ourSources: ourSources, _REJECTED: REJECTED, _namesTheProduct: namesTheProduct, _carriesEveryWord: carriesEveryWord, _otherMaker: otherMaker };

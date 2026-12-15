@@ -59,8 +59,29 @@ function cartLines(chatId) {
   return ((order && order.lines) || []).filter((l) => l.source !== 'unidentified' && l.source !== 'unknown');
 }
 
-function fullList(chatId, customer, { withPrateek = [], theirAnswer = false, notAvailable = [], unreadable = [], received = null, title = 'Complete list', noCards = false } = {}) {
-  const lines = cartLines(chatId);
+// ONLY WHAT THEY JUST ASKED, FOR A CUSTOMER (founder, 12 Dec; live, Vinod Automobile Reg group: "stock reply proper line
+// by line nhi jaa rha" — two part numbers got a "Complete list" of all eleven cart lines, then a PDF). A customer's list
+// shows the cart lines this message added or named, numbered as in the cart, and says how many more are in it; staff
+// see the whole cart as before. -> { lines, nos, rest } (nos: each shown line's cart number).
+function shownLines(chatId, only) {
+  const all = cartLines(chatId);
+  if (!only) return { lines: all, nos: all.map((_, i) => i + 1), rest: 0 };
+  const picked = all.map((l, i) => ({ l, n: i + 1 })).filter(({ l }) => only(l));
+  if (!picked.length) return { lines: all, nos: all.map((_, i) => i + 1), rest: 0 };
+  return { lines: picked.map((x) => x.l), nos: picked.map((x) => x.n), rest: all.length - picked.length };
+}
+function onlyThisList(job) {
+  if (!job || require('./agentPick').isAgentChat(job.phone)) return null;
+  const key = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const before = new Set((job.cartBefore || []).map(key));
+  if (!before.size) return null;
+  const named = new Set((job.list || []).map((x) => key(x && x.text)).filter(Boolean));
+  return (l) => !before.has(key(l.partNo || l.item)) || named.has(key(l.partNo || l.item));
+}
+
+function fullList(chatId, customer, { withPrateek = [], theirAnswer = false, notAvailable = [], outOfStock = [], unreadable = [], received = null, title = 'Complete list', noCards = false, only = null } = {}) {
+  const shown = shownLines(chatId, only);
+  const lines = shown.lines;
   const eta = config.onOrderEtaDays;
   const have = (l) => Math.max(0, Number(l.available) || 0);
   const inStock = lines.filter((l) => have(l) >= (Number(l.qty) || 1)).length;
@@ -68,9 +89,11 @@ function fullList(chatId, customer, { withPrateek = [], theirAnswer = false, not
   const none = lines.length - inStock - partial;
   const summary = [
     received ? `${received} line${received === 1 ? '' : 's'} received` : null,
-    `${lines.length} in the cart (✅ ${inStock} in stock · 🟡 ${partial} partial · ❌ ${none} not available, ~${eta} days)`,
+    `${lines.length} ${shown.rest ? 'checked now' : 'in the cart'} (✅ ${inStock} in stock · 🟡 ${partial} partial · ❌ ${none} not available, ~${eta} days)`,
+    shown.rest ? `🛒 ${shown.rest} aur part pehle se cart mein hain` : null,
     withPrateek.length ? (theirAnswer ? `⏳ ${withPrateek.length} waiting for your answer` : `⏳ ${withPrateek.length} with Prateek Sir`) : null,
     notAvailable.length ? `❌ ${notAvailable.length} not available (Prateek Sir)` : null,
+    outOfStock.length ? `❌ ${outOfStock.length} not available (no close part in stock)` : null,
     unreadable.length ? `⚠️ ${unreadable.length} line${unreadable.length === 1 ? '' : 's'} not readable` : null,
   ].filter(Boolean).join('\n');
   const out = [`📋 *${title}* — ${customer && customer.name ? customer.name : 'cart'}`, summary, ''];
@@ -78,10 +101,10 @@ function fullList(chatId, customer, { withPrateek = [], theirAnswer = false, not
   if (noCards) {
     // The PDF above holds the parts: here only the total of what can be sent.
     const total = lines.reduce((n, l) => n + (l.pricedForCustomer && Number(l.rate) > 0 ? Number(l.rate) : Number(l.mrp) || 0) * Math.min(l.source === 'unavailable' ? 0 : Math.max(0, Number(l.available) || 0), Math.max(1, Number(l.qty) || 1)), 0);
-    out.push('📄 Poori details upar PDF mein hain.');
-    if (total > 0) out.push('', 'Available pieces ka total: ₹' + Math.round(total).toLocaleString('en-IN'));
-  } else lines.forEach((l, i) => out.push(...(i ? [''] : []), listLine(l, i + 1)));
+    if (total > 0) out.push('Available pieces ka total: ₹' + Math.round(total).toLocaleString('en-IN'));
+  } else lines.forEach((l, i) => out.push(...(i ? [''] : []), listLine(l, shown.nos[i])));
   if (notAvailable.length && !noCards) out.push('', '❌ *Not available (Prateek Sir):*', ...notAvailable.map((x) => `• ${x}`));
+  if (outOfStock.length && !noCards) out.push('', '❌ *Not Available:*', ...outOfStock.map((x) => `• ${x} – Not Available`));
   if (withPrateek.length) out.push('', theirAnswer ? '⏳ *Aapka jawab baaki hai* — upar ke sawaal ka jawab dijiye, poori list uske baad aayegi:' : '⏳ *Prateek Sir is confirming these* — the final list comes here once he answers:', ...withPrateek.map((x) => `• ${x}`));
   if (unreadable.length) out.push('', '⚠️ *Could not read these lines* — please send them again:', ...unreadable.map((x) => `• ${x}`));
   // Nothing in the cart, nothing to place (founder, 11 Nov; live, Car Shoppe: "0 in the cart" ... "Order place kar dun?").
@@ -124,20 +147,35 @@ function sameKind(asked, opts) {
   return [...group.filter((o) => norm(o.partNo).startsWith(head[1])), ...group.filter((o) => !norm(o.partNo).startsWith(head[1]))];
 }
 
-// The options with their stock and MRP, as the single part's card shows them.
-async function withStock(opts, customer) {
+// The options with their stock and MRP, as the single part's card shows them. Looked up for the quantity asked: the
+// portal answers at most what is asked, so a check for 1 said "1 available" of 385 (founder, 7 Dec; live, Amit Kumar).
+async function withStock(opts, customer, qty) {
   if (!(opts || []).length) return opts || [];
+  const asked = Math.max(1, Math.floor(Number(qty) || 1));
   try {
-    const lines = await require('./availability').resolve(opts.map((o) => ({ item: o.partNo, qty: 1 })), customer || null);
+    const lines = await require('./availability').resolve(opts.map((o) => ({ item: o.partNo, qty: asked })), customer || null);
     return opts.map((o, i) => {
       const l = lines[i] || {};
       if (l.source === 'unidentified' || l.source === 'unknown') return o;
-      return { ...o, name: o.name || l.partName || l.name || undefined, available: Math.max(0, Math.floor(Number(l.available) || 0)), ...(Number(l.mrp) > 0 ? { mrp: Number(l.mrp) } : {}), ...(l.brand ? { brand: l.brand } : {}) };
+      return { ...o, name: o.name || l.partName || l.name || undefined, available: Math.max(0, Math.floor(Number(l.available) || 0)), asked, ...(Number(l.mrp) > 0 ? { mrp: Number(l.mrp) } : {}), ...(l.brand ? { brand: l.brand } : {}) };
     });
   } catch (_) {
     return opts;
   }
 }
+
+// ONLY PARTS IN STOCK ARE OFFERED (founder, 7 Dec: "if bot unable to find exact part and ask for choice of similar
+// part then show only available similar part; if no similar part is available then show not available" — a list of
+// 10 wiper bottles and bumpers came back as 22 options, 19 of them "stock nahi"). Options whose stock is known and 0
+// are dropped; when every option is out of stock the line is not asked about at all — it is Not Available.
+// An option whose stock could not be looked up stays (it may be in stock). -> { options, allOut }
+function inStockOnly(opts) {
+  const all = opts || [];
+  if (!all.some((o) => o && o.available != null)) return { options: all, allOut: false };
+  const options = all.filter((o) => o && (o.available == null || Number(o.available) > 0));
+  return { options, allOut: all.length > 0 && options.length === 0 };
+}
+const outLine = (item, qty) => `*${item}*${Number(qty) > 1 ? ' ×' + qty : ''}`;
 
 async function say(bot, chatId, text) {
   const id = await bot.transport.sendToChat(chatId, text);
@@ -145,16 +183,27 @@ async function say(bot, chatId, text) {
 }
 
 async function sendList(bot, job, opts) {
+  if ((job.outOfStock || []).length && !opts.outOfStock) opts = { ...opts, outOfStock: job.outOfStock };
   // 10+ PARTS: THE LIST AS A PDF, the counts and the question as text (founder, 4 Dec: "build pdf for 10+ parts").
-  const lines = cartLines(job.chatId);
+  const only = onlyThisList(job);
+  if (only && !opts.only) opts = { ...opts, only };
+  const lines = shownLines(job.chatId, opts.only).lines;
   const enquiry = require('./enquirySession');
   if (enquiry.on() && lines.length >= enquiry.PDF_FROM() && bot.transport && bot.transport.sendDocument) {
     try {
       const data = listPdfData(lines, job.customer, opts);
       const buf = await require('./pdf').enquiryPdf(data);
       const who = String((job.customer && job.customer.name) || '').replace(/[^\w .-]+/g, '').trim().slice(0, 40);
-      await bot.transport.sendDocument(job.chatId, buf, `${data.title}${who ? ' ' + who : ''}.pdf`, 'application/pdf', `${data.title} — ${lines.length} parts`);
-      await say(bot, job.chatId, fullList(job.chatId, job.customer, { ...opts, noCards: true }));
+      // ONE MESSAGE: the PDF with the summary as its caption (founder, 7 Dec: "pdf summary, easy to view in one
+      // message"). A caption too long for WhatsApp, or a file the group refused, goes as text after it, as before.
+      const text = fullList(job.chatId, job.customer, { ...opts, noCards: true });
+      const short = text.length <= 1000;
+      const id = await bot.transport.sendDocument(job.chatId, buf, `${data.title}${who ? ' ' + who : ''}.pdf`, 'application/pdf', short ? text : `${data.title} — ${lines.length} parts`);
+      if (!id || !short) await say(bot, job.chatId, text);
+      else {
+        if (bot.recordOutgoing) bot.recordOutgoing(job.chatId, id, text);
+        require('./lastAsked').note(job.chatId, text);
+      }
       store.log('list', `${job.chatId}: list of ${lines.length} sent as a PDF`);
       return;
     } catch (e) {
@@ -181,9 +230,34 @@ function listPdfData(lines, customer, opts = {}) {
     notAvailable: [
       ...rows.filter(({ l }) => have(l) < need(l)).map(({ l, n }) => ({ n, partNo: l.partNo || l.item, name: l.partName || l.name, short: need(l) - have(l) })),
       ...(opts.notAvailable || []).map((x) => ({ n: '', partNo: '', name: String(x), short: '' })),
+      ...(opts.outOfStock || []).map((x) => ({ n: '', partNo: '', name: String(x).split('*').join(''), short: '' })),
     ],
     notFound: (opts.unreadable || []).map((x) => ({ n: '', text: String(x), qty: '' })),
+    confirming: (opts.confirming || []).map((x) => ({ text: String(x.text || x), qty: x.qty > 1 ? x.qty : '' })),
   };
+}
+
+// THE LIST SO FAR, AT ONCE (founder, 7 Dec: "why bot not send pdf in response" -> "Yes, send at once"; live, NOIDA
+// BODY PARTS: 68 lines, 25 left to settle with the customer and an agent whose chat was shut, and the PDF never came).
+// 10+ parts: what is known goes now as a PDF, the parts still open in a "Being confirmed" table; the complete list
+// still follows once they are settled (finish()). -> true when sent.
+async function sendSoFar(bot, job, open) {
+  const lines = cartLines(job.chatId);
+  const enquiry = require('./enquirySession');
+  if (!enquiry.on() || lines.length + open.length < enquiry.PDF_FROM() || !bot.transport || !bot.transport.sendDocument) return false;
+  try {
+    const confirming = open.map((x) => ({ text: x, qty: (job.qty || {})[x] || 1 }));
+    const data = listPdfData(lines, job.customer, { title: 'List so far', unreadable: job.unreadable || [], outOfStock: job.outOfStock || [], confirming });
+    const buf = await require('./pdf').enquiryPdf(data);
+    const who = String((job.customer && job.customer.name) || '').replace(/[^\w .-]+/g, '').trim().slice(0, 40);
+    const id = await bot.transport.sendDocument(job.chatId, buf, `${data.title}${who ? ' ' + who : ''}.pdf`, 'application/pdf', `${data.title} — ${lines.length + open.length} parts (${open.length} being confirmed)`);
+    if (!id) return false;
+    store.log('list', `${job.chatId}: list so far sent as a PDF — ${lines.length} settled, ${open.length} being confirmed`);
+    return true;
+  } catch (e) {
+    store.log('list', `${job.chatId}: list-so-far PDF not made: ` + String((e && e.message) || e).slice(0, 100));
+    return false;
+  }
 }
 
 // ---------------------------------------------------------------- Prateek Sir
@@ -415,6 +489,8 @@ async function steps(bot, job) {
   if (job.step === 'words') {
     const found = [];
     const unsettled = [];
+    const outOfStock = [];
+    const outAsked = (job.outAsked = []); // the same lines, for the enquiry record (kept on the job: the record is made in step 5)
     // ONE QUESTION FOR THE LIST, not a card per line as well (founder, 7 Nov).
     const quiet = { configurable: { ...cfg.configurable, noCards: true } };
     if (words.length) {
@@ -422,7 +498,11 @@ async function steps(bot, job) {
       for (const it of fp.items || []) {
         const parts = it.parts || [];
         if (it.result === 'found' && parts[0]) found.push({ partNumber: parts[0].partNo, qty: Number(it.qty) || 1, asked: it.asked });
-        else unsettled.push({ item: it.asked, qty: Number(it.qty) || 1, options: require('./askedBrand').keep(it.asked, await withStock(it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : [], job.customer)).items });
+        else {
+          const offer = inStockOnly(require('./askedBrand').keep(it.asked, await withStock(it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : [], job.customer, Number(it.qty) || 1)).items);
+          if (offer.allOut) outOfStock.push(outLine(it.asked, Number(it.qty) || 1)) && outAsked.push({ item: it.asked, qty: Number(it.qty) || 1 });
+          else unsettled.push({ item: it.asked, qty: Number(it.qty) || 1, options: offer.options });
+        }
       }
     }
     if (found.length) await cart().addToOrder.invoke({ items: found.map((f) => ({ partNumber: f.partNumber, qty: f.qty })), confirmed: true }, cfg).catch(() => null);
@@ -445,7 +525,10 @@ async function steps(bot, job) {
         continue;
       }
       const near = await similarByLastDigits(asked).catch(() => null);
-      if (near) similar.push({ asked, qty: Number(l.qty) || 1, ...near });
+      // Only the variants in stock are offered; none in stock: Not Available (founder, 7 Dec).
+      const stocked = near ? (near.variants || [near]).filter((v) => Number(v.available) > 0) : [];
+      if (near && !stocked.length) outOfStock.push(outLine(asked, Number(l.qty) || 1)) && outAsked.push({ item: asked, qty: Number(l.qty) || 1 });
+      else if (near) similar.push({ asked, qty: Number(l.qty) || 1, ...near, ...stocked[0], variants: stocked });
       else toHunt.push({ description: asked, qty: Number(l.qty) || 1 });
     }
     // A NUMBER THE PORTAL DOES NOT KNOW IS SEARCHED LIKE ANY OTHER PART
@@ -462,7 +545,9 @@ async function steps(bot, job) {
         else {
           // THE NUMBER THEY WROTE IS NOT ON THE PORTAL: said so, and only the same kind of part as the closest.
           const near = sameKind(x.description, it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : []);
-          unsettled.push({ item: x.description, qty: x.qty, notOnPortal: true, options: require('./askedBrand').keep(x.description, await withStock(near, job.customer)).items });
+          const offer = inStockOnly(require('./askedBrand').keep(x.description, await withStock(near, job.customer, x.qty)).items);
+          if (offer.allOut) outOfStock.push(outLine(x.description, x.qty)) && outAsked.push({ item: x.description, qty: x.qty });
+          else unsettled.push({ item: x.description, qty: x.qty, notOnPortal: true, options: offer.options });
         }
       }
     }
@@ -474,6 +559,8 @@ async function steps(bot, job) {
     if (learnedNow.length) await cart().addToOrder.invoke({ items: learnedNow, confirmed: true }, cfg).catch(() => null);
     job.found = found.map((f) => f.asked);
     job.unsettled = unsettled;
+    job.outOfStock = outOfStock;
+    if (outOfStock.length) store.log('list', `${job.chatId}: ${outOfStock.length} line(s) not asked about — every close part is out of stock`);
     job.step = 'prateek';
     save();
   }
@@ -483,6 +570,8 @@ async function steps(bot, job) {
     let withPrateek = [];
     if ((job.unsettled || []).length) {
       const r = await askPrateek(bot, job, job.unsettled);
+      // The lines with nothing close in stock are said at once, beside the question (the complete list repeats them).
+      if ((job.outOfStock || []).length && r.asked.length) await say(bot, job.chatId, ['❌ *Not Available:*', ...job.outOfStock.map((x) => `• ${x} – Not Available`)].join('\n')).catch(() => {});
       if (r.known.length) await cart().addToOrder.invoke({ items: r.known.map((k) => ({ partNumber: k.partNumber, qty: k.qty })), confirmed: true }, cfg).catch(() => null);
       withPrateek = r.asked;
       job.qty = Object.fromEntries((job.unsettled || []).map((u) => [u.item, u.qty]));
@@ -531,7 +620,9 @@ async function steps(bot, job) {
       // A customer: their choice question is already in the chat; the parts
       // not found are named in plain words (no names of our people).
       const nf = (job.notFoundAsked || []).map((x) => `• "${x}"${(job.qty || {})[x] > 1 ? ' ×' + job.qty[x] : ''}`);
-      if (nf.length) await say(bot, job.chatId, `Ye part note kar liye hain — confirm karke batata hoon:\n${nf.join('\n')}\n\nBaaki sab confirm hote hi poori list yahin bhej dunga.`);
+      if (await sendSoFar(bot, job, job.withPrateek || [])) {
+        await say(bot, job.chatId, `📄 Ab tak ki list upar PDF mein hai. ${items.length} part confirm ho rahe hain${nf.length ? ':\n' + nf.join('\n') : ''}\n\nConfirm hote hi updated list yahin bhej dunga.`);
+      } else if (nf.length) await say(bot, job.chatId, `Ye part note kar liye hain — confirm karke batata hoon:\n${nf.join('\n')}\n\nBaaki sab confirm hote hi poori list yahin bhej dunga.`);
       job.waitingSince = Date.now();
     } else if (items.length && job.askedAgent) {
       job.waitingSince = Date.now(); // the agent's own numbered question is already in the chat
@@ -543,7 +634,54 @@ async function steps(bot, job) {
     job.step = items.length ? 'waiting' : 'done';
     save();
     if (job.step === 'done') jobs.delete(job.chatId);
+    keepEnquiries(job, job.outAsked || []);
     store.log('list', `${job.chatId}: list done — ${numbers.length} part no(s), ${(job.found || []).length} found by name, ${(job.withPrateek || []).length} with Prateek Sir`);
+  }
+}
+
+// A LIST'S PARTS ARE ENQUIRIES TOO (founder, 8 Dec: Part trend counted a part asked one by one, never a part on a
+// list). Once per list, when it is done: every cart line the list added (not one in the cart before), with what the
+// portal said, and the named items with nothing in stock as not available. Never a gate.
+function keepEnquiries(job, outAsked = []) {
+  if (job.enquiriesKept) return 0;
+  job.enquiriesKept = true;
+  try {
+    const before = new Set(job.cartBefore || []);
+    const order = orders.findDraft(job.chatId);
+    const lines = ((order && order.lines) || [])
+      .filter((l) => !before.has(String(l.partNo || l.item || '').toUpperCase()))
+      .map((l) => ({ ...l, source: l.source === 'unidentified' ? 'unknown' : l.source }));
+    const out = (outAsked || []).filter((x) => x && x.item).map((x) => ({ item: String(x.item), qty: x.qty, source: 'unavailable', available: 0 }));
+    const all = [...lines, ...out];
+    if (all.length) require('./inquiries').recordMany(all, { customer: job.phone, chatId: job.chatId });
+    return all.length;
+  } catch (e) {
+    store.log('list', `${job.chatId}: enquiries not kept: ` + String((e && e.message) || e).slice(0, 80));
+    return 0;
+  }
+}
+
+// PARTS SETTLED AFTER THE LIST (founder, 8 Dec): what Prateek Sir answered or the customer picked was not in the cart when
+// the list was done, so it is kept here — the part put in the cart with the portal's answer, and "not available" as na.
+// Once per asked item (a second call for the same item keeps nothing).
+const settledKept = require('./chatState').slot('listSettledKept', { maxAgeMs: 7 * 24 * 60 * 60 * 1000 }); // chatId -> [item]
+function keepSettled(chatId, phone, items, add, notAvailable) {
+  try {
+    const done = new Set(settledKept.get(chatId) || []);
+    const fresh = (items || []).filter((it) => !done.has(String(it)));
+    if (!fresh.length) return 0;
+    const freshSet = new Set(fresh.map(String));
+    const wanted = new Set((add || []).map((a) => String(a.partNumber).toUpperCase()));
+    const order = orders.findDraft(chatId);
+    const lines = ((order && order.lines) || []).filter((l) => wanted.has(String(l.partNo || l.item || '').toUpperCase()));
+    const na = (notAvailable || []).filter((it) => freshSet.has(String(it))).map((it) => ({ item: String(it), qty: 1, source: 'unavailable', available: 0 }));
+    const all = [...lines, ...na];
+    if (all.length) require('./inquiries').recordMany(all, { customer: phone, chatId });
+    settledKept.set(chatId, [...done, ...fresh.map(String)].slice(-500));
+    return all.length;
+  } catch (e) {
+    store.log('list', `${chatId}: settled parts not kept as enquiries: ` + String((e && e.message) || e).slice(0, 80));
+    return 0;
   }
 }
 
@@ -575,7 +713,11 @@ function modelsWording(text, parsed, modelItems) {
   if (items.length > parsed.items.length || items.length < parsed.items.filter((x) => !x.qtyMissing).length) return null;
   const written = text.toUpperCase().replace(/[^A-Z0-9]/g, '');
   const invented = items.some((x) => looksLikeNumber(x.text) && !written.includes(x.text.toUpperCase().replace(/[^A-Z0-9]/g, '')));
-  return invented ? null : items;
+  if (invented) return null;
+  // A name the assistant guessed is taken out of its wording (core/ownWords; founder, 7 Dec: "8000 perfomax
+  // 5w40" became "Motul 8000 X-cess 5W40").
+  const own = require('./ownWords');
+  return items.map((x) => (looksLikeNumber(x.text) ? x : { ...x, text: own.keep(x.text, text).text }));
 }
 
 // Three lines or more, each read as a part: a list, whichever tool the agent reached for.
@@ -607,6 +749,7 @@ function start(bot, { chatId, phone, customer, list, received = null, unreadable
     asker: asker || customer.name || 'customer',
     step: 'numbers',
     nextBatch: 0,
+    cartBefore: (((orders.findDraft(chatId) || {}).lines) || []).map((l) => String(l.partNo || l.item || '').toUpperCase()),
     startedAt: Date.now(),
   };
   jobs.set(chatId, job);
@@ -636,6 +779,7 @@ async function finish({ bot, chatId, phone, items, answers, part = null }) {
     else add.push({ partNumber: pn[0].toUpperCase(), qty: Number(((job && job.qty) || {})[it]) || 1 });
   }
   if (add.length) await require('./patience').run(() => cart().addToOrder.invoke({ items: add, confirmed: true }, cfg)).catch(() => null);
+  keepSettled(chatId, (job && job.phone) || phone, items, add, notAvailable);
   if (job && part && Array.isArray(job.pendingParts)) {
     job.pendingParts = job.pendingParts.filter((p) => p !== part);
     job.notAvailable = (job.notAvailable || []).concat(notAvailable);
@@ -762,4 +906,6 @@ async function overdue(bot) {
 }
 
 module.exports = {
+  _keepEnquiries: keepEnquiries,
+  _keepSettled: keepSettled,
   _sameKind: sameKind, readsAsList, readList, start, finish, resume, overdue, fullList, looksLikeNumber, checking, _portalTick: portalTick, _jobs: jobs, _run: run , _similarByLastDigits: similarByLastDigits, toPrateek, _sendList: sendList, _listPdfData: listPdfData, withStock };

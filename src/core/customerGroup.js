@@ -57,7 +57,7 @@ async function stateFor(accountId, answers) {
 }
 
 function greetingText() {
-  return 'Jai Jinendra! Thank you for becoming a Valuable Part of the Cartrends family. This is our Cateloge https://catalogue.cartrends.co.in';
+  return 'Jai Jinendra! Thank you for becoming a Valuable Part of the Cartrends family. This is our Catalogue https://catalogue.cartrends.co.in';
 }
 
 function inviteText(firm, link, t) {
@@ -106,6 +106,7 @@ async function create(bot, { accountId, firm, answers, branchId } = {}) {
     return { failed: why };
   }
   st.customerGroups[accountId] = { groupId, link, name: nameFor(firm), members, at: new Date().toISOString() };
+  st.customerGroupsOkAt = Date.now(); // Whapi makes groups again: the ones given up before this get another round (retryFailed)
   store.save();
   // The group is this customer from the first message.
   require('./groupCustomer').set(`wag-${groupId}@whapi`, { found: true, buyerId: accountId, branchId: branchId || null, name: firm }, 'account opened', (answers || {}).phone);
@@ -154,10 +155,17 @@ async function retryFailed(bot, now = Date.now()) {
   retrying = true;
   let made = 0;
   try {
-    const all = (store.load().customerGroups || {});
+    const st = store.load();
+    const all = st.customerGroups || {};
+    // GIVEN UP DURING AN OUTAGE, TRIED AGAIN ONCE WHAPI WORKS (founder, 7 Dec: "customer which created after whapi stop
+    // … make there group"; live, Ashoka Automotives Ct: 8 tries on 5-6 Dec all "Channel not found", then never again,
+    // while groups were made fine from 7 Dec). A group made after the last failure means Whapi is back: one more round.
+    const okAt = Math.max(Number(st.customerGroupsOkAt) || 0, ...Object.values(all).map((x) => (x && x.groupId && Date.parse(x.at)) || 0));
     for (const [accountId, g] of Object.entries(all)) {
-      if (!g || g.groupId || !g.retry || (g.tries || 0) >= MAX_TRIES) continue;
-      if (now - (g.failedAt || 0) < 15 * 60 * 1000 * (g.tries || 1)) continue;
+      if (!g || g.groupId || !g.retry) continue;
+      const backAfterOutage = (g.tries || 0) >= MAX_TRIES && okAt > (g.failedAt || 0);
+      if ((g.tries || 0) >= MAX_TRIES && !backAfterOutage) continue;
+      if (!backAfterOutage && now - (g.failedAt || 0) < 15 * 60 * 1000 * (g.tries || 1)) continue;
       const r = await create(bot, { accountId: Number(accountId) || accountId, firm: g.retry.firm, answers: g.retry.answers, branchId: g.retry.branchId });
       if (r && r.groupId) {
         made++;

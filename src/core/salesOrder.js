@@ -490,6 +490,24 @@ function label(row) {
 // the limit told nobody anything; the days a bill may stay unpaid are the
 // collection days, on the account's credit control. Kept an hour.
 const collectionCache = new Map(); // accountId -> { at, days }
+
+// Does the customer read this chat? A Whapi group that is one customer's (core/groupCustomer), not one of ours.
+function customerReads(chatId) {
+  if (!chatId || !/@whapi$|^wag-/.test(String(chatId))) return false;
+  try {
+    const gc = require('./groupCustomer');
+    return Boolean(gc.get(chatId)) && !gc.isInternal(chatId);
+  } catch (_) {
+    return false;
+  }
+}
+
+// The account as its owner may read it: who it is, nothing of ours.
+function publicCard(full) {
+  const dash = (v) => (v === null || v === undefined || String(v).trim() === '' ? '—' : String(v).trim());
+  return [`*${dash(full && full.name)}*`, 'GST: ' + dash(full && full.gst_no), 'Phone: ' + dash(full && (full.phone || full.mobile)), 'Location: ' + dash(place(full || {}))].join('\n');
+}
+
 async function collectionDaysOf(accountId, row) {
   if (row && row.collection_days != null && row.collection_days !== '') return Number(row.collection_days);
   const id = String(accountId == null ? '' : accountId).replace(/\D/g, '');
@@ -514,7 +532,12 @@ const creditLine = (money, limit, days, sep = ' · ') => `${money(limit)}${days 
 // in from the name search. The discounts are the ones that apply today.
 // CREDIT TERMS ARE FOR ADMINS (founder, 4 Nov: credit limit, credit days and
 // collection days not to the customer or the agent, anywhere). viewer = who reads it.
-async function customerCard(row, t, { viewer = null } = {}) {
+//
+// IN A CUSTOMER'S OWN GROUP THE CUSTOMER READS IT (founder, 7 Dec, "Fix 8"; live, Technic Automobiles, 4 Dec 14:10:
+// our person's "Rate galat hai" started a discount setup, and the group read "Agent: Accounts Team", "⚠️ Credit
+// control: BLOCKED", "Overdue payment pending"). chatId: where it goes. A Whapi group that is a customer's gets only
+// who the account is — no agent, credit control, due or discount.
+async function customerCard(row, t, { viewer = null, chatId = null } = {}) {
   const admin = Boolean(viewer) && (config.adminNumbers || []).includes(store.normPhone(viewer));
   const portal = require('../integrations/dealerPortal');
   let full = row;
@@ -522,6 +545,7 @@ async function customerCard(row, t, { viewer = null } = {}) {
     const rows = await portal.searchAccounts(row.name).catch(() => []);
     full = { ...row, ...(rows.find((r) => Number(r.id) === Number(row.id)) || {}) };
   }
+  if (customerReads(chatId)) return publicCard(full);
   const money = (v) => (v === null || v === undefined || v === '' ? null : '₹' + Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 }));
   const discounts = await portal.activeDiscounts(full.id).catch(() => []);
   // The warehouse their orders go from (founder, 28 Oct: "add customer home branch").
@@ -580,6 +604,31 @@ async function customerCard(row, t, { viewer = null } = {}) {
       ];
     if (block.advanceOnly(cc))
       return [t(`⚠️ Credit control: ADVANCE-ONLY — only orders up to the unused advance of Rs.${cc.unused_advance_amount} go through.`, `⚠️ Credit control: ADVANCE-ONLY — sirf Rs.${cc.unused_advance_amount} ke unused advance tak ka order jayega.`)];
+    // THE SAME RULE AS THE ORDER HOLD (founder, 9 Dec, live, CARIGARI
+    // AUTOMOBILE: the card said "✅ clear", the punch held the order — a
+    // Rs.9,005 bill 37 days past its 1 credit day). The portal allows it; the
+    // bot's hold (payments.creditRoom, credit days) does not, so the card says
+    // what the punch will do. Amounts and terms only to admins.
+    const holdDays = (() => {
+      if (!config.payments.creditRoom) return null;
+      const overdue = Number(cc.uncovered_overdue_amount) || 0;
+      const tol = cc.balance_tolerance != null && cc.balance_tolerance !== '' ? Number(cc.balance_tolerance) : 10;
+      // nothing owed: the punch never asks (it holds only when money is due)
+      const owedNow = left != null ? Number(left) : Number(cc.net_receivable_amount) || 0;
+      if (!(owedNow >= 1)) return null;
+      if (!(Number(cc.credit_limit) > 0)) return 'no limit';
+      if (!(Number(cc.credit_days) > 0)) return 'no days';
+      if (overdue > tol || cc.credit_days_blocked === true) return { overdue, bills: (cc.overdue_invoices || []).length };
+      return null;
+    })();
+    if (holdDays && typeof holdDays === 'object')
+      return [
+        admin
+          ? t(`⚠️ Credit control: HOLD — ${money(holdDays.overdue)} overdue past the credit days (${holdDays.bills} bill(s)); a new order waits for payment`, `⚠️ Credit control: HOLD — ${money(holdDays.overdue)} credit days se upar overdue (${holdDays.bills} bill); naya order payment ke baad jayega`)
+          : t('⚠️ Credit control: HOLD — a bill is past its credit days; a new order waits for payment', '⚠️ Credit control: HOLD — ek bill credit days se upar hai; naya order payment ke baad jayega'),
+      ];
+    if (holdDays)
+      return [t('⚠️ Credit control: HOLD — no credit on this account; a new order goes once the balance is paid', '⚠️ Credit control: HOLD — is account pe credit nahi hai; balance clear hone par naya order jayega')];
     return ['Credit control: ✅ clear'];
   })();
   const dueLine = (() => {
@@ -693,10 +742,21 @@ async function enrich(ctx, row) {
   if (!ctx.branchFrom) {
     if (ctx.branchId) ctx.branchFrom = 'record';
     else {
-      const { branchFor } = require('./dataEntryRequests');
-      ctx.branchId = branchFor({ state: row.state_name || '', city: '', address: row.address || '' });
-      ctx.branchFrom = 'rule';
+      // THE PORTAL'S BRANCH MAPPING BEFORE THE RULE (founder, 8 Dec: "if servan has home branch mansorver then why bot
+      // punch order on delhi branch?"): Shravan Enterprises has no phone, so the lookup above never ran, and the rule
+      // put a Gurgaon customer on Bijwasan; the portal's mapping says Mansarovar (ORD-2460, SO 5113).
+      try {
+        const hb = await require('../integrations/dealerPortal').homeBranchOf(row.id, row.name);
+        if (hb && hb.id) Object.assign(ctx, { branchId: hb.id, branchFrom: 'mapping' });
+      } catch (e) {
+        store.log('sales', 'branch mapping not read for ' + row.name + ': ' + String((e && e.message) || e).slice(0, 100));
+      }
     }
+  }
+  if (!ctx.branchFrom) {
+    const { branchFor } = require('./dataEntryRequests');
+    ctx.branchId = branchFor({ state: row.state_name || '', city: '', address: row.address || '' });
+    ctx.branchFrom = 'rule';
   }
   store.log('sales', 'branch for ' + ctx.name + ': ' + ctx.branchId + ' (' + ctx.branchFrom + ')');
   return ctx;
@@ -1470,7 +1530,7 @@ function menuText(name, t) {
 const ORDER_Q = (t) => t('Is the order for this customer? (yes / no)', 'Order isi customer ke liye hai? (haan / nahi)');
 // The card, then the menu — or, with parts already sent, the order question.
 async function cardAndAsk(m, row, reply, t, { items = null } = {}) {
-  const card = await customerCard(row, t, { viewer: m.from });
+  const card = await customerCard(row, t, { viewer: m.from, chatId: m.chatId });
   if (items && items.length) return reply(card + '\n\n' + ORDER_Q(t));
   const s = sessions.get(m.chatId);
   if (s && s.stage === 'choose') sessions.set(m.chatId, { ...s, menu: true });
@@ -2115,7 +2175,7 @@ async function handle(bot, m, text, reply, t) {
     store.log('sales', m.from + ' asked for an order for ' + what + ': ' + rows.length + ' account(s)');
     if (rows.length === 1) {
       start(m.chatId, rows, items);
-      const card = await customerCard(rows[0], t, { viewer: m.from });
+      const card = await customerCard(rows[0], t, { viewer: m.from, chatId: m.chatId });
       return orderFor(bot, m, await choose(m.chatId, 0), reply, t, card);
     }
     start(m.chatId, rows.slice(0, MAX_CANDIDATES), items);
@@ -2747,7 +2807,7 @@ async function handle(bot, m, text, reply, t) {
   start(m.chatId, found.top, req.items || takeItems(m.chatId));
   store.log('sales', m.from + ' asked to order for "' + req.customer + '": ' + found.total + ' match(es)');
   if (found.top.length === 1) {
-    const card = await customerCard(found.top[0], t, { viewer: m.from });
+    const card = await customerCard(found.top[0], t, { viewer: m.from, chatId: m.chatId });
     return reply(card + '\n\n' + t('Is the order for this customer? (yes / no)', 'Order isi customer ke liye hai? (haan / nahi)'));
   }
   const listed = found.top.map((r, i) => i + 1 + '. ' + label(r)).join('\n');
@@ -2778,6 +2838,8 @@ function askToOpen(m, what, key, t) {
 }
 
 module.exports = {
+  _enrich: enrich,
+  _ctxFor: ctxFor,
   _words: words,
   _editDistance: editDistance,
   _isGenericWord: isGenericWord,

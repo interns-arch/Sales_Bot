@@ -1,6 +1,9 @@
 'use strict';
 // Loss billing and discount requests raised on the Dealer Portal -> Prateek Sir on WhatsApp -> his OK / NO pressed on
 // the portal with the Super Admin login (founder, 30 Nov: "i want diffrent api for loss billing and discount approval").
+// The one-at-a-time queue (30 Nov) is checked here with its switch on; since 9 Dec every card goes at once
+// (scripts/test-portal-approvals-all-at-once.js).
+process.env.PORTAL_APPROVAL_ONE_BY_ONE = 'true';
 const path = require('path');
 const fs = require('fs');
 const os = require('os');

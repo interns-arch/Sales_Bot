@@ -77,6 +77,8 @@ function record({ chatId, customer = null, staff = false, group = null, lines = 
       s.lines.push(row);
     }
     Object.assign(row, fields, { at: new Date(now).toISOString(), state: 'open', replied: true });
+    // What the part's own answer told them (summarise: one part told so already is not told again).
+    row.answeredAs = toldAs(row);
     touched.push(row);
   };
   for (const l of lines) {
@@ -210,7 +212,7 @@ function pdfText(s, counts, t) {
       : t('Shall we punch the order for the available pieces? (yes / no)', 'Kya hum available pieces ka order punch kar dein? (haan / nahi)')
     : null;
   const nf = counts.missing ? t('Please check the parts under "Part Not Found" and send them again.', '"Part Not Found" wale part number check karke dobara bhejiye.') : null;
-  return [head, t('Details are in the PDF above.', 'Poori details upar PDF mein hain.'), total, nf, ask].filter(Boolean).join('\n\n');
+  return [head, total, nf, ask].filter(Boolean).join('\n\n');
 }
 
 const openCount = (s) => s.lines.filter((l) => l.state === 'open').length;
@@ -222,6 +224,17 @@ async function summarise(bot, key, s, now = Date.now()) {
   await freshen(s);
   if (!s.lines.some((l) => l.state === 'open' && isNew(l))) {
     store.log('enquiry', `${s.chatId}: nothing new since the last summary — not sent again`);
+    return 0;
+  }
+  // ONE PART, ALREADY ANSWERED JUST SO, IS NOT SUMMED UP (founder, 7 Dec, "Fix 1–4"; live, Car Place 16100M68P01,
+  // the Celerio bumper, the Creta bumper: "❌ Not Available" at once, then the same part as a "❌ *Not Available*" card
+  // 10–11 minutes later). The summary gathers several parts; for a single not-available part, already told, it
+  // only repeats itself.
+  const fresh = s.lines.filter((l) => l.state === 'open' && isNew(l));
+  if (fresh.length === 1 && fresh[0].status === 'na' && fresh[0].answeredAs === toldAs(fresh[0])) {
+    for (const l of s.lines) if (l.state === 'open') l.told = toldAs(l);
+    slot.set(key, { ...s, summedAt: now });
+    store.log('enquiry', `${s.chatId}: one part, not available, already answered — no summary`);
     return 0;
   }
   const t = require('./lang').for(s.chatId);
@@ -236,9 +249,16 @@ async function summarise(bot, key, s, now = Date.now()) {
     const buf = await require('./pdf').enquiryPdf(data);
     const day = new Date(now + 5.5 * 60 * MIN).toISOString().slice(0, 10);
     const file = `Stock enquiry ${String((s.customer && s.customer.name) || '').replace(/[^\w .-]+/g, '').trim().slice(0, 40) || 'parts'} ${day}.pdf`.replace(/\s+/g, ' ');
-    await bot.transport.sendDocument(s.chatId, buf, file, 'application/pdf', t(`Stock enquiry — ${counts.parts} parts`, `Stock enquiry — ${counts.parts} parts`));
+    // ONE MESSAGE: the PDF with the summary as its caption (founder, 7 Dec: "pdf summary, easy to view in one
+    // message"). A file the group service refused goes again as text, so the question is never lost.
+    const text = pdfText(s, counts, t);
+    const id = await bot.transport.sendDocument(s.chatId, buf, file, 'application/pdf', text);
     count++;
-    await send(pdfText(s, counts, t));
+    if (!id) await send(text);
+    else {
+      if (bot.recordOutgoing) bot.recordOutgoing(s.chatId, id, text);
+      require('./lastAsked').note(s.chatId, text);
+    }
   } else {
     for (const text of summaries(s, t)) await send(text);
   }
@@ -291,7 +311,39 @@ function close(chatId, buyerId, state, now = Date.now()) {
   const done = s.lines.filter((l) => l.state === 'open');
   for (const l of done) Object.assign(l, { state: l.status === 'notfound' ? 'dropped' : state, answeredAt: new Date(now).toISOString() });
   slot.set(key, { ...s, askOpen: false, lastAt: s.lastAt });
-  return done.filter((l) => l.status !== 'notfound');
+  const answered = done.filter((l) => l.status !== 'notfound');
+  // Inventory Intelligence demand event (off unless INVENTORY_DEMAND_CAPTURE_ENABLED; never throws).
+  try {
+    require('./inventoryIntelligence/events').onAnswered({ chatId, buyerId, state, lines: answered, at: now, phone: s.customer && s.customer.phone });
+  } catch (_) {
+    /* a record, never a gate */
+  }
+  return answered;
+}
+
+// AN ORDER PUNCHED ANY OTHER WAY (founder, 7 Dec; live, Kalra Motors: 82202M74LA3 punched as order 5051 by the
+// agent's own add_to_order, then the 12- and 14-part enquiry PDFs still listed it as available and asked again
+// "Kya hum available pieces ka order punch kar dein?"). The parts of a confirmed order are no longer open in that
+// chat's enquiry, for that customer. -> the lines closed.
+function ordered(chatId, buyerId, partNos, now = Date.now()) {
+  if (!chatId) return [];
+  const want = new Set((partNos || []).map(norm).filter(Boolean));
+  if (!want.size) return [];
+  const done = [];
+  for (const [key, s] of slot.entries()) {
+    if (s.chatId !== chatId) continue;
+    if (buyerId && s.buyerId && Number(s.buyerId) !== Number(buyerId)) continue;
+    let hit = false;
+    for (const l of s.lines) {
+      if (l.state !== 'open' || l.status === 'notfound' || !want.has(norm(l.partNo))) continue;
+      Object.assign(l, { state: 'ordered', answeredAt: new Date(now).toISOString() });
+      done.push(l);
+      hit = true;
+    }
+    if (hit) slot.set(key, { ...s, askOpen: s.lines.some((l) => l.state === 'open' && (l.status === 'available' || l.status === 'partial')) && Boolean(s.askOpen) });
+  }
+  if (done.length) store.log('enquiry', `${chatId}: ${done.map((l) => '#' + l.n + ' ' + l.partNo).join(', ')} ordered — off the open list`);
+  return done;
 }
 
 // What a yes orders: each open line at the quantity asked, in serial order (not-found lines never).
@@ -308,4 +360,4 @@ function start(bot) {
   if (timer.unref) timer.unref();
 }
 
-module.exports = { on, record, touch, tick, start, sendNow, pdfData, pdfText, PDF_FROM, summaries, splitLine, sessionFor, openFor, close, orderItems, keyOf, slot, quietMs };
+module.exports = { on, record, touch, tick, start, sendNow, pdfData, pdfText, PDF_FROM, summaries, splitLine, sessionFor, openFor, close, ordered, orderItems, keyOf, slot, quietMs };

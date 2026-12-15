@@ -151,6 +151,26 @@ async function share(bot, doc) {
     inFlight.delete(doc.key);
   }
 }
+// A SEND OF THE SAME DOCUMENT MADE OUTSIDE share() (the SO in the chat it was punched from, core/soReview) takes the
+// same turn (founder, 7 Dec, Kalra Motors: Order 5051's SO posted by the portal's status push, then again 5 s later by
+// the punch's own send — the 5 Dec lock covered only share()). Waits for anything in flight, then runs fn.
+async function exclusive(key, fn) {
+  while (inFlight.has(key)) await inFlight.get(key).catch(() => null);
+  const p = Promise.resolve().then(fn);
+  inFlight.set(key, p);
+  try {
+    return await p;
+  } finally {
+    if (inFlight.get(key) === p) inFlight.delete(key);
+  }
+}
+// Has this chat already got the document? (a group by its id, a person by ten digits)
+function hasIt(key, chatId) {
+  const was = sent.get(key);
+  if (!was || !Array.isArray(was.to)) return false;
+  const k = String(chatId || '').includes('@whapi') ? String(chatId) : ten(String(chatId || '').split('@')[0]);
+  return was.to.includes(k);
+}
 async function shareOnce(bot, doc) {
   const was = sent.get(doc.key);
   if (was) return [];
@@ -194,7 +214,10 @@ async function shareOnce(bot, doc) {
     else {
       // A customer with a group hears only there (founder, 23 Nov): not sent 1:1 instead; not marked, so the caller's
       // next try (the SO PDF looks again after 2 and 10 minutes) posts it in the group.
-      store.log('customer-docs', `${doc.key}: the group ${group} refused it — not sent 1:1, tried again later`);
+      store.log('customer-docs', `${doc.key}: the group ${group} refused it — not sent 1:1, kept to post when the group number works`);
+      // Sent again by core/groupRetry (14 Dec): the document is made again then, not kept.
+      const { content, ...keep } = doc;
+      require('./groupRetry').add('doc:' + doc.key, 'doc', { doc: keep }, `${doc.key}${doc.firm ? ' (' + doc.firm + ')' : ''} to ${group}`);
       return [];
     }
   }
@@ -225,4 +248,7 @@ async function deliverHeld(bot, chatId, from) {
   return n;
 }
 
-module.exports = { share, deliverHeld, ourOwn, accountPhone, _sent: sent, _held: held, _nowhere: nowhere, _told: told };
+// A document the group refused (core/groupRetry): posted once the number works again; one sent since is done.
+require('./groupRetry').handle('doc', async (bot, { doc }) => Boolean(sent.get(doc.key)) || (await share(bot, doc)).length > 0);
+
+module.exports = { share, exclusive, hasIt, deliverHeld, ourOwn, accountPhone, _sent: sent, _held: held, _nowhere: nowhere, _told: told };

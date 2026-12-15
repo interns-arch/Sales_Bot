@@ -17,6 +17,8 @@ const norm = (p) => (ten(p).length === 10 ? '91' + ten(p) : '');
 const REPORTS = {
   daySales: { name: 'Daily sales report (PDF)', days: 'Every day', weekday: null, baseTime: () => config.dayReportTime, base: () => config.dayReportTo || {} },
   weeklyDemand: { name: 'Weekly parts in demand, out of stock (PDF)', days: 'Mondays', weekday: 1, baseTime: () => config.weeklyDemandTime, base: () => config.dayReportTo || {} },
+  // The month's part trend, for minimum stock (core/monthTrend; founder, 7 Dec): the last day of each month.
+  monthlyTrend: { name: 'Monthly part trend — enquiries, orders, min stock (PDF)', days: 'Last day of the month', weekday: null, monthEnd: true, baseTime: () => config.monthlyTrendTime, base: () => config.dayReportTo || {} },
 };
 const HHMM = /^([01]?\d|2[0-3]):([0-5]\d)$/;
 const pad = (t) => {
@@ -126,6 +128,7 @@ function due(now = new Date()) {
   const out = [];
   for (const [k, r] of Object.entries(REPORTS)) {
     if (r.weekday != null && r.weekday !== wd) continue;
+    if (r.monthEnd && !require('./monthTrend').isMonthEnd(now)) continue;
     const at = String(timeOf(k) || '').split(':').map(Number);
     if (at.length !== 2 || !Number.isFinite(at[0])) continue;
     const late = mins - (at[0] * 60 + at[1]);

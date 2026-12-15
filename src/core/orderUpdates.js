@@ -54,6 +54,9 @@ async function sendBill(bot, phone, b, chat) {
 // write (a file outside the window is refused). -> true when told either way.
 const billRetrying = new Set(); // orders whose bill waits for a retry in the group
 async function tellBill(bot, phone, b) {
+  return require('./takeover').asOrderDocs(() => tellBillNow(bot, phone, b));
+}
+async function tellBillNow(bot, phone, b) {
   if (!bot || !bot.transport) return false;
   // THE CUSTOMER'S OWN GROUP, WHEN THEY HAVE ONE (founder, 29 Oct: "bot send
   // invoice pdf too"): the group number posts a file at any hour, so the PDF
@@ -87,7 +90,12 @@ async function tellBill(bot, phone, b) {
       store.log('order-updates', `SO ${b.so}: bill not posted in the group yet — tried again there in ${wait} min, nothing sent 1:1`);
     } else {
       billRetrying.delete(String(b.so));
-      store.log('order-updates', `SO ${b.so}: bill still not posted in the group after 3 tries — nothing sent 1:1`);
+      // Kept and sent once the group number works again (core/groupRetry, 14 Dec).
+      if (!b._retry) {
+        store.log('order-updates', `SO ${b.so}: bill still not posted in the group after 3 tries — nothing sent 1:1, kept to post when the group number works`);
+        const { _tries, _retry, ...keep } = b;
+        require('./groupRetry').add('bill:' + b.so, 'bill', { phone, b: keep }, `SO ${b.so}: bill ${b.invoiceNo || ''} to ${group}`);
+      }
     }
     return false;
   }
@@ -293,7 +301,8 @@ async function tellGroupDispatched(bot, group, so, s, extra = {}) {
   const text = `🚚 Aapka Order ${so}${extra.odoo ? ' · SO ' + extra.odoo : ''} ${lineFor('dispatched', s, extra)}.`;
   const id = await bot.transport.sendToChat(group, text).catch(() => null);
   if (!id) {
-    store.log('order-updates', `SO ${so}: dispatched NOT posted in the group ${group} — tried again next round`);
+    store.log('order-updates', `SO ${so}: dispatched NOT posted in the group ${group} — kept to post when the group number works`);
+    require('./groupRetry').add('dispatched:' + so, 'dispatched', { group, so, s, extra }, `SO ${so}: dispatched message to ${group}`);
     return false;
   }
   if (bot.recordOutgoing) bot.recordOutgoing(group, id, text);
@@ -318,6 +327,9 @@ async function tellAgentToo(bot, buyerId, firm, customerPhone, so, stage, s, ext
 }
 
 async function tellGroupDelivered(bot, group, so, d, odoo) {
+  return require('./takeover').asOrderDocs(() => tellGroupDeliveredNow(bot, group, so, d, odoo));
+}
+async function tellGroupDeliveredNow(bot, group, so, d, odoo) {
   if (!bot || !bot.transport || !group) return false;
   const portal = require('../integrations/dealerPortal');
   // The signed bill is a must: without it nothing is sent, and it is looked for again next round.
@@ -331,7 +343,8 @@ async function tellGroupDelivered(bot, group, so, d, odoo) {
   }
   const id = await bot.transport.sendToChat(group, deliveredText(so, d, odoo)).catch(() => null);
   if (!id) {
-    store.log('order-updates', `SO ${so}: delivered message NOT posted in the group ${group} — tried again next round`);
+    store.log('order-updates', `SO ${so}: delivered message NOT posted in the group ${group} — kept to post when the group number works`);
+    require('./groupRetry').add('delivered:' + so, 'delivered', { group, so, d, odoo }, `SO ${so}: delivered message + signed bill to ${group}`);
     return false;
   }
   if (bot.recordOutgoing) bot.recordOutgoing(group, id, deliveredText(so, d, odoo));
@@ -393,6 +406,12 @@ async function processOne(bot, order, so, row, opts = {}) {
     if (inv && inv.invoice_no) s.invoiceNo = inv.invoice_no;
   }
   const was = seen.get(so);
+  // NEVER BACK TO PACKED (founder, 14 Dec: Happening order 3063, delivered 2 Nov, read as packed again on 29 Nov and listed
+  // in Shubham's 6 pm summary every day since). An order dispatched or delivered stays so; cancelled / returned still count.
+  const DONE = ['dispatched', 'delivered'];
+  if (was && ['pending', 'packed'].includes(s.stage) && (DONE.includes(was.stage) || (was.sent && (was.sent.dispatched || was.sent.delivered)))) {
+    s.stage = DONE.includes(was.stage) ? was.stage : was.sent.delivered ? 'delivered' : 'dispatched';
+  }
   const rec = { ...(was || {}), stage: s.stage, at: Date.now(), orderId: order.id, agent: order.punchedBy && isAgent(order.punchedBy) ? order.punchedBy : (was && was.agent) || null, customer: (order.portalCustomer && order.portalCustomer.name) || '', invoiceNo: s.invoiceNo || null, on: s.on || null, odoo: o.odoo_so_name || (was && was.odoo) || null, sent: (was && was.sent) || {} };
   if (!was) {
     // First sight: noted only — nothing already delivered is announced,
@@ -529,6 +548,9 @@ async function madeAt(id) {
 // minutes, then left. -> 1 when it went somewhere, else 0.
 const SO_RETRY_MS = [2 * 60 * 1000, 10 * 60 * 1000];
 async function sendSoPdf(bot, order, so, ev, attempt) {
+  return require('./takeover').asOrderDocs(() => sendSoPdfNow(bot, order, so, ev, attempt));
+}
+async function sendSoPdfNow(bot, order, so, ev, attempt) {
   const pc = order.portalCustomer || {};
   const firm = pc.name || ev.customer_name || '';
   const to = await require('./customerDocs').share(bot, {
@@ -679,13 +701,15 @@ async function runOnce(bot) {
   return told;
 }
 
+const WAITING_DAYS = Number(process.env.ORDER_SUMMARY_PACKED_DAYS || 7);
 // 6 pm: each agent's orders — dispatched and delivered today, packed and waiting.
 function summaryFor(agentPhone) {
   const dayOf = (ms) => new Date(ms).toLocaleDateString('en-CA', { timeZone: config.tz || 'Asia/Kolkata' });
   const todayIs = dayOf(Date.now());
   const mine = [...seen.entries()].filter(([, r]) => r && ten(r.agent) === ten(agentPhone));
   const today = mine.filter(([, r]) => ['dispatched', 'delivered'].includes(r.stage) && r.changedAt && dayOf(r.changedAt) === todayIs);
-  const waiting = mine.filter(([, r]) => r.stage === 'packed');
+  // Packed and waiting: not one already dispatched / delivered, and not one packed over 7 days ago (14 Dec: 206 such).
+  const waiting = mine.filter(([, r]) => r.stage === 'packed' && !(r.sent && (r.sent.dispatched || r.sent.delivered)) && Date.now() - (r.changedAt || r.firstSeen || r.at || 0) <= WAITING_DAYS * DAY_MS);
   if (!today.length && !waiting.length) return null;
   const who = (require('./staffDirectory').whoIsSync(agentPhone) || {}).name || '';
   const lines = [
@@ -737,8 +761,34 @@ async function deliverHeld(bot, chatId, from) {
   return true;
 }
 
+// THE REFUSED GROUP POSTS, SENT AGAIN BY core/groupRetry (14 Dec). Each marks the order as the first send would have;
+// one already sent some other way since (a later stage, a person) is done.
+function markSent(so, part) {
+  const rec = seen.get(String(so));
+  if (rec) seen.set(String(so), { ...rec, sent: { ...(rec.sent || {}), [part]: Date.now(), ...(part === 'delivered' ? { dispatched: (rec.sent && rec.sent.dispatched) || Date.now() } : {}) } });
+}
+const sentAlready = (so, part) => Boolean(((seen.get(String(so)) || {}).sent || {})[part]);
+const groupRetry = require('./groupRetry');
+groupRetry.handle('bill', async (bot, { phone, b }) => sentAlready(b.so, 'bill') || tellBill(bot, phone, { ...b, _tries: 3, _retry: true }));
+groupRetry.handle('dispatched', async (bot, { group, so, s, extra }) => {
+  if (sentAlready(so, 'dispatched')) return true;
+  const ok = await tellGroupDispatched(bot, group, so, s, extra);
+  if (ok) markSent(so, 'dispatched');
+  return ok;
+});
+groupRetry.handle('delivered', async (bot, { group, so, d, odoo }) => {
+  if (sentAlready(so, 'delivered')) return true;
+  const ok = await tellGroupDelivered(bot, group, so, d, odoo);
+  if (ok) markSent(so, 'delivered');
+  return ok;
+});
+
 function start(bot) {
   if (timer || process.env.NODE_ENV === 'test') return;
+  // Refused group posts (core/groupRetry), whatever the 15-minute read below: their modules loaded so each kind is known.
+  require('./invoiceGroup');
+  require('./customerDocs');
+  groupRetry.start(bot);
   // THE 15-MINUTE READ CAN BE SWITCHED OFF (founder, 20 Nov: "the bot asks the portal every 15 minutes … stop this
   // now"): the Dealer Portal now tells the bot itself (POST /api/portal/order-status, onPortalEvent), so the bot does
   // not ask. ORDER_UPDATES_POLL=off in .env; anything else (or unset) keeps the read.
@@ -751,4 +801,4 @@ function start(bot) {
   setTimeout(() => runOnce(bot).catch(() => 0), 60 * 1000).unref?.();
 }
 
-module.exports = { onPortalEvent, checkPortalEvent, whoseOrder, _portalWatched: portalWatched, start, runOnce, agentSummaries, summaryFor, deliverHeld, _seen: seen, _lineFor: lineFor, _tellBill: tellBill, _deliveredText: deliveredText, _stageFromDispatch: stageFromDispatch, _whenIst: whenIst };
+module.exports = { onPortalEvent, checkPortalEvent, whoseOrder, _portalWatched: portalWatched, start, runOnce, agentSummaries, summaryFor, deliverHeld, _seen: seen, _lineFor: lineFor, _tellBill: tellBill, _tellGroupDispatched: tellGroupDispatched, _tellGroupDelivered: tellGroupDelivered, _deliveredText: deliveredText, _stageFromDispatch: stageFromDispatch, _whenIst: whenIst };

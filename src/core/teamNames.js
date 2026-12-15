@@ -126,6 +126,38 @@ function isOurs(to) {
   return known().numbers.has(ten) || (config.adminNumbers || []).some((p) => digitsOf(p) === ten) || require('./groupCustomer').isStaffNumber(ten);
 }
 
-const forReader = (text, to) => (isOurs(to) ? text : withoutCost(tidied(toDepartments(text)), to));
+// THE PORTAL IS OURS, NOT THE CUSTOMER'S (founder, 15 Oct: a customer never hears of the portal; 7 Dec, Anil Trading Impex
+// review: "portal" still reached customer groups — "Similar part no. found — not on the portal as written", "portal par
+// clutch set nahi mila"). Texts written for our team say "portal"; a customer reads "system".
+function withoutBackend(text) {
+  if (typeof text !== 'string') return text;
+  return text.replace(/\b(?:dealer\s*)?(portal)\b/gi, (all, word) => (word[0] === 'P' ? 'System' : 'system'));
+}
 
-module.exports = { forReader, toDepartments, namesOurPerson, tidied, isOurs, COST_TALK, _reset: () => { built = null; } };
+// OUR ACCOUNT CARD NEVER REACHES A CUSTOMER (founder, 11 Dec: "why bot msg reply is not look like we fix the msg
+// card"; live, Vinod Automobile Reg's group, 12:22 and 12:39: "Home branch", "Agent: Accounts Team", "Credit control:
+// ✅ clear", "Discount: all MARUTI parts 15%" — 7 Dec's short card (core/salesOrder customerCard) is skipped when the
+// reply is written from the card the model has seen). At send time, whoever wrote it: a message that carries the card
+// keeps who the account is (name, GST, phone, place) and loses our lines. A part's "Discount: 15% → Rate" stays.
+const CARD_MARK = /^(?:Home branch|Agent|(?:⚠️ )?Credit control): /m;
+const OUR_LINE = /^(?:Contact|Home branch|Agent|Credit limit|Credit days|Due balance|(?:⚠️ )?Credit control): |^Discount: (?!\d+(?:\.\d+)?% →)/;
+function withoutAccountCard(text, to) {
+  if (typeof text !== 'string' || !CARD_MARK.test(text)) return text;
+  const out = [];
+  let under = false; // the "• …" reasons and cheques listed under a credit-control line
+  for (const line of text.split('\n')) {
+    if (OUR_LINE.test(line)) {
+      under = /Credit control: /.test(line);
+      continue;
+    }
+    if (under && /^• /.test(line)) continue;
+    under = false;
+    out.push(line);
+  }
+  require('../store').log('names', `${to}: our account card's lines taken out of a message to the customer`);
+  return out.join('\n');
+}
+
+const forReader = (text, to) => (isOurs(to) ? text : withoutCost(withoutBackend(tidied(toDepartments(withoutAccountCard(text, to)))), to));
+
+module.exports = { forReader, withoutAccountCard, toDepartments, namesOurPerson, tidied, isOurs, COST_TALK, withoutBackend, _reset: () => { built = null; } };

@@ -377,6 +377,15 @@ function contextMiddleware({ createMiddleware, z }) {
             : '';
         })(),
         (() => {
+          // A USUAL-PARTS PITCH, ASKED (core/repeatSuggest, founder 7 Dec): "haan" puts them in the cart.
+          const po = chatId ? require('../core/repeatSuggest').offerFor(chatId) : null;
+          return po
+            ? 'USUAL-PARTS PITCH OPEN: we told them they usually buy ' +
+                po.parts.map((p) => p.partNo + ' (' + p.qty + ' pcs)').join(', ') +
+                ' from us, it is in stock now, and asked whether to send it. A yes to it (haan, ok, yes, bhej do, de do) — call repeat_offer "accept" (it fills the cart and sends the Draft SO). A no — "decline". A question about it — "show". Their own quantity for a pitched part ("CT001 GREEN 10", "horn nahi chahiye") — repeat_offer "change" with parts. Another part is a NEW request: order it as usual.'
+            : '';
+        })(),
+        (() => {
           // BACK IN STOCK, ASKED (core/restockWatch, founder 4 Dec): "haan" after it punches the available pieces.
           const ro = chatId ? require('../core/restockWatch').offerFor(chatId) : null;
           return ro

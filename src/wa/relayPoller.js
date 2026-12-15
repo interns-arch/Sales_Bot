@@ -258,7 +258,16 @@ function start(bots) {
     whapiBursts.delete(k);
     const media = h.items.filter((x) => x.w.kind);
     const texts = h.items.filter((x) => !x.w.kind);
-    for (const x of media) whapiRun(x.w, x.m, x.done);
+    // Counted until each is handed to the bot: its photo album waits for the last one (core/mediaPending).
+    const pend = require('../core/mediaPending');
+    for (const x of media) {
+      const chat = x.m.chatId || `wag-${x.w.group}@whapi`;
+      pend.add(chat);
+      whapiRun(x.w, x.m, () => {
+        pend.done(chat);
+        x.done();
+      });
+    }
     if (texts.length) {
       const last = texts[texts.length - 1];
       // Whapi hands each message over twice, seconds apart (live, 2 Nov: "New Durga | New
@@ -268,7 +277,12 @@ function start(bots) {
       whapiRun(last.w, m, () => texts.forEach((x) => x.done()));
     }
   };
+  const whapiDeleted = new Map(); // message id -> when it was deleted: a copy Whapi hands over later is not answered
   const whapiBurst = (w, m, done) => {
+    if (w.id && whapiDeleted.has(String(w.id))) {
+      store.log('whapi', `group ${w.group}: a message deleted for everyone came again — not answered`);
+      return done();
+    }
     if (!BURST_MS) return whapiRun(w, m, done);
     const k = w.group + '~' + (w.sender || '');
     const now = Date.now();
@@ -366,6 +380,16 @@ function start(bots) {
                   continue;
                 }
                 whapiRun(w, { ...m, reaction: w.reaction }, evtDone);
+                continue;
+              }
+              // Deleted for everyone: out of the wait, never answered (dropFromBurst).
+              if (w.deleted) {
+                if (whapiDeleted.size > 500) whapiDeleted.clear();
+                whapiDeleted.set(w.deleted, Date.now());
+                const gone = dropFromBurst(whapiBursts, w.group + '~' + (w.sender || ''), w.deleted);
+                store.log('whapi', `group ${w.group}: ${w.senderName || w.sender || 'someone'} deleted a message — ${gone ? 'taken out before it was answered' : 'it was not waiting'}`);
+                if (gone) gone.done();
+                evtDone();
                 continue;
               }
               // A decision in the collection group: at once, never merged with other words.
@@ -486,4 +510,19 @@ function start(bots) {
   return { stop: () => clearInterval(timer) };
 }
 
-module.exports = { start, newerWaiting, _verify: verify };
+// A MESSAGE DELETED WHILE IT WAITS IN A GROUP BURST (founder, 7 Dec, Anil Trading Impex review) leaves the burst, so it
+// is never answered. -> the item taken out, or null (already answered, or never here).
+function dropFromBurst(bursts, key, messageId) {
+  const h = bursts.get(key);
+  if (!h || !messageId) return null;
+  const i = h.items.findIndex((x) => x.w && String(x.w.id) === String(messageId));
+  if (i < 0) return null;
+  const [gone] = h.items.splice(i, 1);
+  if (!h.items.length) {
+    clearTimeout(h.timer);
+    bursts.delete(key);
+  }
+  return gone;
+}
+
+module.exports = { start, newerWaiting, _verify: verify, _dropFromBurst: dropFromBurst };

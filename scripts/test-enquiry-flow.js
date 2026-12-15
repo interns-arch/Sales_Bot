@@ -76,11 +76,20 @@ const portalLine = (l) => (l.item in stock ? { item: l.item, partNo: l.item, qty
   stock.K2 = 0;
   es.record({ chatId: K, customer, lines: [portalLine({ item: 'K1', qty: 2 })] }, t0);
   await es.tick(bot, t0 + 11 * MIN);
-  check('Kalra: first summary lists K1', sent.length === 1 && /1\. \*K1\*/.test(sent[0].text), sent);
+  // One part, not available, already answered as it was asked: no card repeating it (founder, 7 Dec, "Fix 1–4").
+  check('Kalra: K1 alone, already told not available: no summary repeating it', sent.length === 0, sent);
   sent.length = 0;
   es.record({ chatId: K, customer, lines: [portalLine({ item: 'K2', qty: 1 })] }, t0 + 20 * MIN);
   await es.tick(bot, t0 + 31 * MIN);
-  check('Kalra: next summary only K2, K1 not repeated', sent.length === 1 && /2\. \*K2\*/.test(sent[0].text) && !/K1/.test(sent[0].text), sent);
+  check('Kalra: K2 alone the same: nothing, and K1 not repeated', sent.length === 0, sent);
+  sent.length = 0;
+  // Two new not-available parts in one quiet spell: still summed up together.
+  const K3 = 'wag-1203630220347903@whapi';
+  stock.K3 = 0;
+  stock.K4 = 0;
+  es.record({ chatId: K3, customer, lines: [portalLine({ item: 'K3', qty: 1 }), portalLine({ item: 'K4', qty: 1 })] }, t0);
+  await es.tick(bot, t0 + 11 * MIN);
+  check('two parts not available: one summary lists both', sent.length === 1 && /K3/.test(sent[0].text) && /K4/.test(sent[0].text), sent);
   sent.length = 0;
   stock.K1 = 5;
   es.record({ chatId: K, customer, lines: [portalLine({ item: 'K2', qty: 1 })] }, t0 + 40 * MIN);
@@ -166,10 +175,10 @@ const portalLine = (l) => (l.item in stock ? { item: l.item, partNo: l.item, qty
   sent.length = 0;
   await es.tick(bot2, t0 + 6 * MIN);
   const pdf = docs.find((d) => d.to === E);
-  const txt = (sent.find((x) => x.to === E) || {}).text || '';
+  const txt = (pdf && pdf.caption) || ''; // one message: the summary is the PDF's caption (founder, 7 Dec)
   console.log(txt.split('\n').map((l) => '      | ' + l).join('\n'));
   check('13 parts: one PDF', docs.length === 1 && pdf.buf.slice(0, 4).toString() === '%PDF' && /\.pdf$/.test(pdf.file), docs.map((d) => d.file));
-  check('...and one short message: counts, total, not-found note, punch question, no cards', sent.filter((x) => x.to === E).length === 1 && /13 parts/.test(txt) && /✅ 9 available/.test(txt) && /❌ 6 not available/.test(txt) && /🔍 1 not found/.test(txt) && /total: ₹/i.test(txt) && /order punch kar dein\?/.test(txt) && !/MRP/.test(txt), txt);
+  check('...in the same message (its caption): counts, total, not-found note, punch question, no cards', sent.filter((x) => x.to === E).length === 0 && /13 parts/.test(txt) && /✅ 9 available/.test(txt) && /❌ 6 not available/.test(txt) && /🔍 1 not found/.test(txt) && /total: ₹/i.test(txt) && /order punch kar dein\?/.test(txt) && !/MRP/.test(txt), txt);
   fs.writeFileSync(path.join(os.tmpdir(), 'enquiry-sample.pdf'), pdf.buf);
 
   // 11. 10+ asked in one go: the PDF goes at once.
@@ -188,8 +197,8 @@ const portalLine = (l) => (l.item in stock ? { item: l.item, partNo: l.item, qty
   docs.length = 0;
   sent.length = 0;
   await lj._sendList(bot2, { chatId: G2, customer }, { title: 'Complete list', received: 12 });
-  const lt = (sent.find((x) => x.to === G2) || {}).text || '';
-  check('list job, 12 parts: PDF + text without cards, still asks to order', docs.length === 1 && /PDF/.test(lt) && !/MRP/.test(lt) && /Order place kar dun\?/.test(lt), lt);
+  const lt = (docs[0] && docs[0].caption) || '';
+  check('list job, 12 parts: one PDF, its caption the summary without cards, still asks to order', docs.length === 1 && !sent.some((x) => x.to === G2) && !/MRP/.test(lt) && /Order place kar dun\?/.test(lt), lt);
   orders.findDraft = (chatId) => (chatId === G2 ? { id: 'ORD-T3', lines: many.slice(0, 4).map((l) => ({ ...l, qty: 2 })) } : null);
   docs.length = 0;
   sent.length = 0;

@@ -38,8 +38,19 @@ function isAgentChat(phone) {
 const get = (chatId) => picks.get(chatId) || null;
 
 // Stock and MRP of an option, when the list looked them up (core/listJob).
+// Checked for the quantity asked (o.asked): all of it in stock, or how many of it.
 const stockOf = (o, t) =>
-  o.available == null ? '' : ` · ${o.mrp ? 'MRP ₹' + Math.round(o.mrp).toLocaleString('en-IN') + ' · ' : ''}${o.available > 0 ? t(`✅ ${o.available} available`, `✅ ${o.available} available`) : t('❌ not in stock', '❌ stock nahi')}`;
+  o.available == null
+    ? ''
+    : ` · ${o.mrp ? 'MRP ₹' + Math.round(o.mrp).toLocaleString('en-IN') + ' · ' : ''}${
+        !(o.available > 0)
+          ? t('❌ not in stock', '❌ stock nahi')
+          : o.asked > 1 && o.available >= o.asked
+            ? t('✅ in stock', '✅ stock mein')
+            : o.asked > 1
+              ? t(`🟡 ${o.available} of ${o.asked}`, `🟡 ${o.asked} mein se ${o.available}`)
+              : t(`✅ ${o.available} available`, `✅ ${o.available} available`)
+      }`;
 const optLine = (o, k, t) => `   ${LETTERS[k]}) ${o.partNo}${o.name ? ' — ' + clean(o.name) : ''}${stockOf(o, t)}`;
 // The heading of one line, as for a single part (founder, 7 Nov): a number not on the portal is said to be so.
 function head(it, i, t) {
@@ -131,6 +142,18 @@ function read(rec, body) {
     const a = pick(it, m[2]);
     if (a) out[n] = a;
   }
+  // A LINE WITH ONE OPTION IS PICKED BY ITS NUMBER ALONE (founder, 7 Dec; live, Amit Kumar: "1 and 2" to two lines of
+  // one option each was not taken, went on to the assistant, and he was asked the same parts again). Only when the
+  // rest of the reply is joining words ("and", "aur", "dono"), never inside a sentence.
+  const JOIN = new Set(['and', 'aur', 'or', 'dono', 'both', 'ok', 'okay', 'haan', 'han', 'ha', 'yes', 'ji', '&', '+']);
+  const left = text.replace(re, ' ').toLowerCase().split(/[\s,;.:]+/).filter(Boolean);
+  if (left.length && left.every((w) => /^\d{1,2}$/.test(w) || JOIN.has(w))) {
+    for (const w of left) {
+      const n = Number(w);
+      const it = rec.items[n - 1];
+      if (/^\d{1,2}$/.test(w) && it && out[n] === undefined && (it.options || []).length === 1) out[n] = it.options[0].partNo;
+    }
+  }
   // An answer list, not a sentence that happens to hold numbers.
   const rest = text.replace(re, ' ').replace(/[\s,;.:\-]+/g, ' ').trim();
   if (!Object.keys(out).length || rest.split(' ').filter((w) => w.length > 2).length > 2) return null;
@@ -163,6 +186,21 @@ function oneByOne(chatId) {
   return oneText(rec, require('./lang').for(chatId));
 }
 
+// WHAT IS STILL OPEN, SHOWN AGAIN (founder, 7 Dec; live, Amit Kumar: "Noted. Abhi baaki: 2." three times, never
+// saying what 2 was, until he typed "Hi" and his cart of 6 was dropped). The lines not yet answered, each with its
+// own number and options, as the question showed them.
+function leftText(rec, left, t) {
+  const rows = left
+    .map((n) => {
+      const it = rec.items[n - 1];
+      const opts = (it.options || []).map((o, k) => optLine(o, k, t)).join('\n');
+      return `${head(it, n - 1, t)}\n${opts || t('   (type the part no., or *no*)', '   (part no. likhiye, ya *no*)')}`;
+    })
+    .join('\n\n');
+  const eg = left.filter((n) => (rec.items[n - 1].options || []).length).map((n) => n + 'a').join(' ') || left[0] + ' 16510M65L10';
+  return t(`Noted ✅. Still open:\n\n${rows}\n\nReply like *${eg}* — *no* = not needed.`, `Noted ✅. Ye abhi baaki hai:\n\n${rows}\n\nJawab aise bhejiye: *${eg}* — *no* = nahi chahiye.`);
+}
+
 // Their reply. -> null (not an answer) | { done: false, left, next? } | { done: true, rec, picked, notNeeded, toPrateek }
 function answer(chatId, body) {
   const rec = get(chatId);
@@ -180,7 +218,7 @@ function answer(chatId, body) {
   if (left.length) {
     if (rec.oneByOne) rec.cursor = left[0];
     picks.set(chatId, rec);
-    return { done: false, left, rec, next: rec.oneByOne ? oneText(rec, require('./lang').for(chatId)) : null };
+    return { done: false, left, rec, next: rec.oneByOne ? oneText(rec, require('./lang').for(chatId)) : leftText(rec, left, require('./lang').for(chatId)) };
   }
   picks.delete(chatId);
   const picked = [];

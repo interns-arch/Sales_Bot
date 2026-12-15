@@ -80,9 +80,22 @@ const DIRECT_PUNCH = String(process.env.DIRECT_PUNCH_GROUPS != null ? process.en
   .split(/[,\s]+/)
   .map((g) => g.replace(/\D/g, ''))
   .filter(Boolean);
+// EVERY CUSTOMER'S GROUP TOO (founder, 14 Dec: "on group if customer say haan, bill kardo, kardo, on part bot directly
+// punch the available item part"; live, Anil Trading Impex 13 Dec and Vinod Automobile Reg 11 Dec: "haan" / "Kar
+// dijiye" brought a draft SO and a second "Sahi hai?"). A group linked to a customer (core/groupCustomer, never one of
+// ours) is a direct-punch group: their go-ahead punches the in-stock lines at once; the punch check still reads that it is
+// one. DIRECT_PUNCH_CUSTOMER_GROUPS=off goes back to the draft SO first (Kalra's list above stays either way).
+const allCustomerGroups = () => String(process.env.DIRECT_PUNCH_CUSTOMER_GROUPS || 'on').toLowerCase() !== 'off';
 function directPunch(chatId) {
   const d = String(chatId || '').replace(/\D/g, '');
-  return Boolean(d) && DIRECT_PUNCH.includes(d);
+  if (!d) return false;
+  if (DIRECT_PUNCH.includes(d)) return true;
+  if (!allCustomerGroups() || !/^wag-|@g\.us$/.test(String(chatId))) return false;
+  try {
+    return Boolean(require('./groupCustomer').get(chatId));
+  } catch (_) {
+    return false;
+  }
 }
 
 // Was this exact cart shown as a draft in this chat?
@@ -136,8 +149,12 @@ async function send(bot, chatId, order, { customer, by } = {}) {
       const title = `Draft SO - ${who}${again ? ' (naya)' : ''}`;
       // The question goes ON the PDF: a restart cannot leave one without the other
       // (4 Nov, live, ORD-1661: the PDF went, the question never did).
-      await tr.sendDocument(chatId, buf, title + '.pdf', 'application/pdf', `${title}\n\n${TEXT.draft(again)}`);
-      sent = true;
+      // SENT ONLY WHEN THE PDF WENT (founder, 7 Dec, Bansal Auto Parts review: on 29 Oct Whapi refused the PDF, its
+      // caption went alone — "Draft SO bhej diya" with nothing above it — and the bot then said "Draft SO upar bheja
+      // hai"). Refused: nothing goes, and the caller sends the lines in words (TEXT.inWords).
+      const id = await tr.sendDocument(chatId, buf, title + '.pdf', 'application/pdf', `${title}\n\n${TEXT.draft(again)}`, { strict: true });
+      sent = Boolean(id);
+      if (!sent) store.log('so', `${order.id}: draft SO PDF refused — the lines go in words`);
     }
   } catch (e) {
     store.log('so', `${order.id}: draft SO PDF not sent: ${String((e && e.message) || e).slice(0, 120)}`);
@@ -245,6 +262,8 @@ const TEXT = {
       : '📝 Draft SO bhej diya — abhi order punch nahi hua.\nCheck kar lijiye. Sahi hai? (haan / nahi)',
   // Said after the PDF, whose caption already asks.
   draftAbove: 'Draft SO upar bheja hai 👆',
+  // Under the lines in words, when the PDF did not go: nothing says it was sent.
+  inWords: (again) => (again ? '📝 Naya draft SO — abhi punch nahi hua. Sahi hai? (haan / nahi)' : '📝 Draft SO — abhi order punch nahi hua.\nCheck kar lijiye. Sahi hai? (haan / nahi)'),
   whatToChange: 'Theek hai — kya badalna hai?\n(jaise: "2 hata do", "16 inch 20 pcs", ya naya part number)',
   changeOrCancel: 'Aur kuch badalna hai, ya poora cart cancel kar dun?\n(badlo / cancel)',
   empty: 'Is cart mein abhi koi part stock mein confirm nahi hai, isliye draft SO nahi bana. Stock check ho jaane ke baad "cart dikhao" bolein, phir order karein.',

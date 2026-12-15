@@ -25,6 +25,10 @@ Find every line the customer or the delivery person MARKED AS RETURNED by hand: 
 or "return" written over a line. A plain signature, a stamp, "received", "OK", a date, a tick alone or a circle alone are NOT returns.
 A mark belongs to the line it is beside, circles, underlines or points to — only that line. Look at which printed row the
 circle, arrow or line touches: a "return" in the margin with a circle round one part number is that ONE line, not the bill.
+A note written in the empty space BELOW the printed lines (not beside one row) belongs to the line it NAMES: by part name
+("air filter", "brake pad"), by part number, or by its quantity ("6 PC return" = the line whose printed Qty is 6, not
+another line). Read the printed Qty column of every line before you decide. When the note still fits no single line,
+give ONE entry with partNo "" and name "not clear which line", and "written" as it reads.
 wholeBill is true ONLY when the writing clearly says the whole bill goes back ("full return", "all return", "sab return",
 "pura return", the whole bill crossed out with "return"); a single "return" mark is never the whole bill.
 
@@ -34,7 +38,8 @@ Reply with JSON only:
  "lines": [{"sr": <line number on the bill or null>, "partNo": "<the part / UPC code printed on that line, exactly>", "name": "<its particulars, short>", "qty": <the quantity printed on that line, or the returned quantity if one is written>, "written": "<what is written by hand, as it reads>", "where": "<how the mark points to this line: circled part number / arrow / beside the row>"}],
  "invoiceNo": "<the invoice number printed on the bill, or null>",
  "customer": "<the customer name printed on the bill, or null>"}
-Only lines that are really marked. Copy part numbers exactly as printed. If unsure whether it says return, leave the line out.`;
+Only lines that are really marked. Copy part numbers exactly as printed, character by character (they mix letters and
+digits: 0 and O, 5 and S, 1 and I are different; copy what is printed). If unsure whether it says return, leave the line out.`;
 
 // -> { marked, wholeBill, lines: [...], invoiceNo, customer } | null (not read)
 async function read(buffer, mime) {
@@ -92,12 +97,12 @@ async function confirm(buffer, mime, found) {
   return { ...found, wholeBill, lines: kept, marked: kept.length > 0 || wholeBill };
 }
 
-function text({ customer, invoiceNo, so, found }) {
-  const head = `↩️ *Return marked on the signed bill*\n${customer || 'Customer'}\n🧾 ${invoiceNo ? 'Bill ' + invoiceNo + ' · ' : ''}Order ${so}`;
+function text({ customer, invoiceNo, so, found, fromPhoto }) {
+  const head = `↩️ *Return marked on ${fromPhoto ? 'a bill photo the customer sent' : 'the signed bill'}*\n${customer || 'Customer'}\n🧾 ${invoiceNo ? 'Bill ' + invoiceNo : ''}${invoiceNo && so ? ' · ' : ''}${so ? 'Order ' + so : ''}`;
   const body = found.lines.length
     ? found.lines.map((l) => `• *${l.partNo || '—'}*${l.name ? ' — ' + l.name : ''}${l.qty ? ' × ' + l.qty : ''}${l.written ? `\n   _written: "${l.written}"_` : ''}`).join('\n')
     : '• The whole bill is marked as returned.';
-  return `${head}\n\n${body}\n\nPlease check the signed bill (attached) and arrange the return.`;
+  return `${head}\n\n${body}\n\nPlease check the ${fromPhoto ? 'photo' : 'signed bill'} (attached) and arrange the return.`;
 }
 
 // ONE SIGNED BILL. ev: { so, podOrder, podId, customer, buyerId, dealerId, invoiceNo, at }. -> how many were told.
@@ -176,4 +181,68 @@ async function check(bot, ev) {
   return told;
 }
 
-module.exports = { check, read, _text: text, _checked: checked, PROMPT };
+// A PHOTO OF OUR OWN BILL SENT IN CHAT (founder, 7 Dec; live: Goel Auto Spares sent bill CT-DL-26-27/4949 with
+// "Air filter 6 PC Return" written by hand — in their group the two printed lines were answered as an enquiry, and in
+// the personal chat the bot asked "Order punch kar dun?" and made a draft SO of the parts being sent back).
+// A customer's photo the reader calls an invoice is read here first. Our bill (a CT-… invoice number):
+//   * a return written on it -> the returns people (Approvals › "Returns marked on signed bill") are told with the
+//     photo, and the customer hears it is noted; the same bill's return told once (7 days);
+//   * nothing written -> it is not an order: the customer is asked what they want done with it.
+// Another firm's bill (a list of parts to buy from us) or a photo not read: null, and the chat goes on as before.
+const photoTold = require('./chatState').slot('billReturns.photoTold', { maxAgeMs: 7 * 24 * 60 * 60 * 1000 }); // '<invoice>|<parts>' -> when
+const OUR_BILL = /^\s*CT[\s-]*[A-Z]{2}[\s-]*\d{2}[\s-]*\d{2}\s*\/\s*\d+/i;
+async function fromPhoto(bot, { buffer, mime, chatId, caption }, t = (en, hi) => hi) {
+  if (String(process.env.BILL_RETURNS || 'on').toLowerCase() === 'off' || !buffer) return null;
+  const found = await read(buffer, mime || 'image/jpeg');
+  if (!found || !found.invoiceNo || !OUR_BILL.test(found.invoiceNo)) return null;
+  const inv = found.invoiceNo.replace(/\s+/g, '');
+  if (!found.marked) {
+    if (String(caption || '').trim()) return null; // they said what it is for: the agent answers that
+    store.log('bill-returns', `${chatId}: photo of our bill ${inv} — no return written; asked what they want`);
+    return {
+      reply: t(
+        `Got the photo of bill ${inv}. What would you like done with it — a return of some parts, or the same parts ordered again?`,
+        `Bill ${inv} ki photo mil gayi ji. Iske saath kya karna hai — kuch parts return karne hain, ya yahi parts dobara mangwane hain?`,
+      ),
+    };
+  }
+  const list = found.lines.map((l) => `• *${l.partNo || l.name}*${l.qty ? ' × ' + l.qty : ''}`).join('\n') || t('• the whole bill', '• poora bill');
+  const said = t(`Noted — return on bill ${inv}:\n${list}\n\nOur team will arrange the pickup and let you know.`, `Return note ho gaya ji — bill ${inv}:\n${list}\n\nHamari team return arrange karke aapko batayegi.`);
+  const key = inv + '|' + (found.wholeBill ? 'all' : found.lines.map((l) => l.partNo).sort().join(','));
+  if (photoTold.get(key)) {
+    store.log('bill-returns', `${chatId}: return on ${inv} sent again — already told`);
+    return { reply: said };
+  }
+  const routes = require('./approvalRoutes');
+  const brands = await require('./parts').brandsOf(found.lines.map((l) => l.partNo)).catch(() => new Map());
+  const norm = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const who = routes.returnRecipients({ brands: found.lines.map((l) => brands.get(norm(l.partNo)) || '').filter(Boolean) });
+  if (!Object.keys(who).length) {
+    store.log('bill-returns', `${chatId}: return on ${inv} — nobody set to be told; left to the agent`);
+    return null;
+  }
+  const msg = text({ customer: found.customer, invoiceNo: inv, so: null, found, fromPhoto: true });
+  const label = `Bill ${inv}${found.customer ? ' — ' + found.customer : ''} (return written, customer's photo)`;
+  let told = 0;
+  for (const phone of Object.keys(who)) {
+    try {
+      await require('./fyi').toOne(bot.transport, phone, 'Return on bill photo', msg);
+      told++;
+      if (require('./escalation').windowOpen(phone) && bot.transport.sendImage) await bot.transport.sendImage(phone, buffer, mime || 'image/jpeg', label).catch(() => null);
+    } catch (e) {
+      store.log('bill-returns', `${chatId}: return notice to ${phone} failed: ` + String((e && e.message) || e).slice(0, 100));
+    }
+  }
+  if (!told) return null;
+  photoTold.set(key, Date.now());
+  store.save();
+  store.log('bill-returns', `${chatId} (${found.customer || '?'}): return written on a photo of ${inv} — ${found.lines.map((l) => l.partNo || l.name).join(', ') || 'whole bill'}; told ${told} of ${Object.keys(who).length}`);
+  try {
+    require('./approvalLog').record({ kind: 'return_parts', id: 'RET-' + inv, at: new Date().toISOString(), customer: found.customer, invoiceNo: inv, so: null, lines: found.lines, told: Object.keys(who) });
+  } catch (_) {
+    /* the log is a record only */
+  }
+  return { reply: said, told };
+}
+
+module.exports = { check, read, fromPhoto, OUR_BILL, _text: text, _checked: checked, _photoTold: photoTold, PROMPT };

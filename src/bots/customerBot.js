@@ -195,6 +195,14 @@ const replyReader = require('../core/replyReader');
 // the last one to wait for another. 0 answers each photo on its own.
 const albumWaitMs = () => parseInt(process.env.PHOTO_ALBUM_WAIT_MS == null ? '8000' : process.env.PHOTO_ALBUM_WAIT_MS, 10) || 0;
 const albums = new Map(); // chatId -> { items: [{ m, text, attachment }], timer, reply, t }
+// AN ALBUM WAITS FOR ITS LAST PHOTO (founder, 7 Dec, "Fix 1–4"; live, RAHUL CAR SHINGAR, 11:13: seven photos were
+// read one by one, each read took longer than the 8 s wait, and they were answered as four albums — four answers
+// and four "check kar raha hoon"). While a photo of the same chat is still on its way in (wa/relayPoller counts
+// them, core/mediaPending), the album waits; never more than ALBUM_MAX_WAIT_MS (3 min) from its first photo.
+const albumMaxMs = () => Math.max(10000, Number(process.env.ALBUM_MAX_WAIT_MS) || 180000);
+// "Ji, check kar raha hoon" once per chat in this long (minutes), whatever number of turns run.
+const holdingOnceMs = () => Math.max(1, Number(process.env.HOLDING_ONCE_MIN) || 10) * 60 * 1000;
+const holdingSaid = new Map(); // chatId -> when the "one moment" line last went
 
 // WHAT EACH STEP OF THE DISCOUNT SETUP WANTS, for Gemini to read the reply
 // against (core/replyReader.readFormReply). The value it pulls out is then
@@ -232,6 +240,8 @@ const DISCOUNT_STEP = {
   maxAmount: () => 'Optional. The maximum order amount in rupees the discount applies to, if any (none is a skip). value: the number only.',
   duration: () =>
     'How long the rule lasts from approval. value: like "30 days", "3 months", "1 year" (a bare number is days), or "always" for no end date.',
+  bulkDuration: () =>
+    'How long ONE discount rule (named in the question) lasts from approval. value: like "30 days", "3 months", "1 year" (a bare number is days), or "always" for no end date. A part order, a price or stock question, or anything else is "new".',
   confirm: () => YESNO('send this discount rule to the Dealer Portal for approval (a no starts the rule again)'),
   more: () => YESNO('set up another discount rule for this customer (a no means finished)'),
 };
@@ -544,7 +554,7 @@ function bubbles(text) {
 
 // A LOSS ORDER, IN THE FOUNDER'S WORDS (31 Oct, REQ-20261031-4677F7: "Chamge this Language"), for
 // our sales team: no portal, no "loss billing", no names. A customer never hears this.
-const LOSS_PART = (t) => t('The company makes a loss on this part', 'Company ko loss hora hai is Part Pe');
+const LOSS_PART = (t, loss) => { const p = require('../core/lossBilling').partLine(loss); return t(p.en, p.hi); };
 const LOSS_WAIT = (t) => t('Please wait, this needs approval from the Finance Department. I am asking them.', 'Rukiye Finance Department se approval lena hoga, puchta hoon unse.');
 
 class CustomerBot {
@@ -606,6 +616,8 @@ class CustomerBot {
     require('../core/cartNudge').start(this);
     // A stock enquiry summed up once the chat goes quiet (core/enquirySession; ENQUIRY_FLOW).
     require('../core/enquirySession').start(this);
+    // Parts they bought before, now in stock, every few days (core/repeatSuggest; REPEAT_SUGGEST off | dry | on).
+    require('../core/repeatSuggest').start(this);
     // What waited for our person, once they go quiet (core/convo/live: only when switched on).
     require('../core/convo/live').start(this);
     // A group's long memory and how people talk in it (core/groupMemory; GROUP_MEMORY).
@@ -788,7 +800,7 @@ Order place karun?`);
               if (staffChat) {
                 if (order.lossNoticeAt) return null; // the "🔻 Loss billing" notice is on its way (tellAgentLoss)
                 const said = bot.lossSaid ? bot.lossSaid(order, t) : null;
-                return pq.say(bot, item, said || `${order.id}: ${LOSS_PART(t)}. ${LOSS_WAIT(t)} Approve hote hi order number yahin aayega.`);
+                return pq.say(bot, item, said || `${order.id}: ${LOSS_PART(t, res.loss || order.lossDetail)}. ${LOSS_WAIT(t)} Approve hote hi order number yahin aayega.`);
               }
               return pq.say(bot, item, 'Aapka order ek aakhri check ke baad place hoga — order number yahin bhej denge.');
             }
@@ -809,7 +821,7 @@ Order place karun?`);
               const lp = await require('../core/lossPortal').submit(bot, order, { loss, refusal: e }).catch(() => ({ sent: false }));
               if (lp.sent) {
                 const said = bot.lossSaid ? bot.lossSaid(order, t) : null;
-                return pq.say(bot, item, said || `${order.id}${who ? ' (' + who + ')' : ''}: ${LOSS_PART(t)}. ${LOSS_WAIT(t)} Approve hote hi order number yahin aayega.`);
+                return pq.say(bot, item, said || `${order.id}${who ? ' (' + who + ')' : ''}: ${LOSS_PART(t, loss || order.lossDetail)}. ${LOSS_WAIT(t)} Approve hote hi order number yahin aayega.`);
               }
             }
             order.punchRefused = { at: new Date().toISOString(), why: 'portal: ' + require('../core/portalWhy').portalWhy(e).en, by: 'queue retry' };
@@ -971,7 +983,13 @@ Order place karun?`);
 
   async handleMessage(m) {
     // Someone is talking in a group with a cart waiting: the count starts again (core/cartNudge).
-    if (m && m.whapiGroup && !m._resumed) require('../core/cartNudge').touch(m.chatId, m.body);
+    // The customer's side wrote (not our staff, not a reaction): their message waits for our answer, and no reminder
+    // goes until we give one (founder, 7 Dec, "Fix 1–4").
+    if (m && m.whapiGroup && !m._resumed) {
+      const gcn = require('../core/groupCustomer');
+      const customerSide = Boolean((m.body || m.hasMedia) && !m.reaction && !this.isOperator(m) && !gcn.isStaffNumber(m.from) && !gcn.neverReply(m.from));
+      require('../core/cartNudge').touch(m.chatId, m.body, Date.now(), { customer: customerSide });
+    }
     // Still writing: the enquiry's summaries wait for the quiet (core/enquirySession).
     if (m && m.chatId && !m._resumed) require('../core/enquirySession').touch(m.chatId);
     // An Approve / Reject in the collection group (integrations/whapi takes
@@ -1016,12 +1034,20 @@ Order place karun?`);
         conversation.record(m.chatId, role, String(words || ''), m.profileName || m.from);
         return true;
       };
+      // AN AGENT'S NUMBER IS NEVER THE CUSTOMER (founder, 7 Dec, SAI CAR DECOR: Himanshu's old …9429 posted part
+      // photos and was answered as the customer). An old agent number, or one on NEVER_REPLY_NUMBERS, gets nothing;
+      // any other agent number is our staff here, not the customer.
+      if (gc.neverReply(m.from)) return quiet(`${m.from} is an old agent number (never answered in a group)`, 'admin');
+      // In the groups of several different customers: one of our people, even on no list (core/groupMembers).
+      const manyGroups = !this.isOperator(m) && !gc.isStaffNumber(m.from) && (await require('../core/groupMembers').inManyCustomerGroups(m.from).catch(() => false));
+      if (manyGroups) store.log(this.key, `${m.chatId}: ${m.from} is in the groups of several customers — taken as our team`);
+      const ours = this.isOperator(m) || gc.isStaffNumber(m.from) || manyGroups;
       // A REACTION (founder, 2 Nov, Kalra Motors): only a customer's, on what the bot wrote;
       // or anyone's answer to the question about their own payment.
       if (m.reaction) {
         if ((await this.groupPaymentPhoto(m)) === true) return true;
         const on = quotedMsg(m.chatId, m.reaction.messageId);
-        if (!on || on.dir !== 'us' || this.isOperator(m)) {
+        if (!on || on.dir !== 'us' || ours) {
           store.log(this.key, `${m.chatId}: ${m.from} reacted ${m.reaction.emoji} — not a customer on our message, no reply`);
           return true;
         }
@@ -1058,8 +1084,8 @@ Order place karun?`);
       if (!gc.get(m.chatId) && /@whapi$/.test(String(m.chatId || ''))) {
         await require('../core/groupMembers').linkByMembers(m.chatId).catch((e) => store.log(this.key, `${m.chatId}: linking by members failed: ` + String((e && e.message) || e).slice(0, 100)));
       }
-      if (!partPhoto && !afterBot && this.isOperator(m) && !gc.get(m.chatId) && !listedGroup && !salesOrder.activeCustomer(m.chatId) && !gc.addressedToBot(words)) return quiet(`staff ${m.from} in a group with no customer, not calling the bot`, 'admin');
-      if (this.isOperator(m)) {
+      if (!partPhoto && !afterBot && ours && !gc.get(m.chatId) && !listedGroup && !salesOrder.activeCustomer(m.chatId) && !gc.addressedToBot(words)) return quiet(`staff ${m.from} in a group with no customer, not calling the bot`, 'admin');
+      if (ours) {
         // Our team is talking here: the cart reminders wait (core/teamActive).
         require('../core/teamActive').note(m.chatId);
         // A PHOTO OR A MESSAGE THAT TAGS A COLLEAGUE OR THE CUSTOMER is for them (founder, 11 Nov; live, Car Shoppe,
@@ -1068,6 +1094,21 @@ Order place karun?`);
           store.log(this.key, `${m.chatId}: staff ${m.from} tagged someone else, not the bot — no reply`);
           conversation.record(m.chatId, 'admin', String(words || ''), m.profileName || m.from);
           return true;
+        }
+        // OUR OWN WORDS, PASTED FOR THE CUSTOMER (founder, 12 Dec; live 11 Dec, Vinod Automobile Reg group: Seema pasted
+        // the cart the bot had given her in her own chat, and the bot answered it with the customer card and the part
+        // again). A staff message that is a copy of what the bot sent that person in the last 6 hours is her answer to
+        // the customer, never a request.
+        const flat = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        const pasted = flat(words);
+        if (!partPhoto && pasted.length >= 40) {
+          const own = conversation.turns(store.normPhone(m.from) + '@cloud').filter((x) => x.role === 'us' && Date.now() - (x.at || 0) < 6 * 60 * 60 * 1000);
+          const head = pasted.slice(0, 120);
+          if (own.some((x) => { const t = flat(x.text); return t.length >= 40 && (t.includes(head) || pasted.includes(t.slice(0, 120))); })) {
+            store.log(this.key, `${m.chatId}: staff ${m.from} pasted what the bot sent them, for the customer — no reply`);
+            conversation.record(m.chatId, 'admin', String(words || ''), m.profileName || m.from);
+            return true;
+          }
         }
         const lastBot = [...conversation.turns(m.chatId)].reverse().find((x) => x.role === 'us');
         if (!partPhoto && !(await gc.forBot(words, lastBot && lastBot.text, require('../core/groupContext').recentLines(m.chatId, words).join(' | ')))) {
@@ -1085,11 +1126,11 @@ Order place karun?`);
       }
       // Their no to an advance order on its way (core/advanceNo), before they are taken to be
       // talking to a person (live, 3 Nov: N Kalra's "No, Leave" under "Advance mein book ho gaya").
-      if (!this.isOperator(m) && (!m.hasMedia || isVoiceNote) && (await require('../core/advanceNo').read(this, m, words))) {
+      if (!ours && (!m.hasMedia || isVoiceNote) && (await require('../core/advanceNo').read(this, m, words))) {
         conversation.record(m.chatId, 'customer', String(words || ''), m.profileName || m.from);
         return true;
       }
-      if (!this.isOperator(m) && !listedGroup) {
+      if (!ours && !listedGroup) {
         // Still no customer: a vendor, or someone with no account - not called by name, not answered.
         if (!gc.get(m.chatId) && !gc.addressedToBot(words)) return quiet(`${m.from} in a group with no customer account, not calling the bot`, 'customer');
         // FIX 2 (founder, 29 Oct, group review): the customer talking to one of our
@@ -1583,8 +1624,23 @@ Order place karun?`);
 
     // THE AGENT SETTING UP THE NEW ACCOUNT'S DISCOUNT. Checked before media
     // and the order parser: "12" here is a percentage, not a quantity.
-    if (discountSetup.pending(m.chatId)) {
+    // A VOICE NOTE waits for its words (live, 11 Dec, Shubham Maurya: "Brand ford nahi rahega, usko Maruti kar do" and
+    // "Nahi mat bhejo" at the card were read here as empty, before they were heard — "Haan ya Nahi?" three times).
+    const isVoice = m.hasMedia && ['ptt', 'audio'].includes(String(m.mediaType));
+    if (discountSetup.pending(m.chatId) && !isVoice) {
       const said = String(m.body || '').trim();
+      // A STAFF REPLY TO A NEW RULE'S EARLY QUESTIONS goes to the staff assistant first, as a voice note does below
+      // (founder, 15 Dec, GOODWILL MOTORS, twice: "CT5W30SS50L es item ko 13000 main sale krna hia 30 days ke liye" to
+      // "Brand wise ya Part wise?" was read here for the part alone — then "% or ₹?" and the rate asked again). The
+      // assistant reads all of it: part/brand + % or ₹ (+ how long) is the card at once (discount_setup quick); a bare
+      // answer goes back to the form as typed. No assistant for this chat, or it gives nothing: the form, as before.
+      const st0 = discountSetup.get(m.chatId);
+      const EARLY = ['type', 'target', 'price', 'valueMode', 'saleRate', 'value'];
+      if (!viaAgent && !m._viaTool && !m.buttonId && said && st0 && !st0.bulk && EARLY.includes(st0.step) && process.env.DISCOUNT_REPLY_TO_AGENT !== 'off' && staffAgent.takes(this, m)) {
+        store.log(this.key, `${m.chatId}: discount reply at "${st0.step}" to the staff assistant: "${said.slice(0, 60)}"`);
+        const done = await this.askStaffAgent(m);
+        if (done !== null) return done;
+      }
       const done = await this.answerDiscount(m, said, reply, t);
       if (done) return done;
     }
@@ -1593,6 +1649,26 @@ Order place karun?`);
     // of those comes back as NOT_MEDIA and carries on below as text.
     const media = await handleMedia(this, m, reply, t);
     if (media !== NOT_MEDIA) return media;
+
+    // A STAFF VOICE NOTE ASKING FOR A DISCOUNT goes to the staff assistant, as if typed (live, 11 Dec, Ronak: his
+    // spoken "Maruti pe 10% discount karna hai 90 din ke liye" for Customer Testing went to the old step-by-step setup
+    // here — "discount setup karein?", then the rules list — not the one-message card). Only this: other voice notes
+    // stay with the desk (agent/staff: media is left out on purpose).
+    // With a discount setup open, the spoken words are its answer or its change — to the assistant too (it can edit
+    // the card), else to the setup itself, as typed.
+    const dscOpen = discountSetup.pending(m.chatId);
+    if (!viaAgent && m._fromVoice && !m.isGroup && (dscOpen || discountSetup.wantsSetup(String(m.body || '')))) {
+      const asText = Object.assign(m, { hasMedia: false, mediaType: 'text' });
+      if (staffAgent.takes(this, asText)) {
+        store.log(this.key, `${m.from}: spoken discount ${dscOpen ? 'reply' : 'request'} to the staff assistant: "${String(m.body).slice(0, 60)}"`);
+        const done = await this.askStaffAgent(asText);
+        if (done !== null) return done;
+      }
+      if (dscOpen) {
+        const done = await this.answerDiscount(asText, String(m.body || '').trim(), reply, t);
+        if (done) return done;
+      }
+    }
 
     // "26300_02752 40 pcs", "16510m68k10.48 pcs" - straightened out once, here,
     // so every reader below (DM, group, sales desk) sees the same order line.
@@ -3055,7 +3131,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           const d = await cartDraft.send(this, m.chatId, order, { customer: forDraft || order.portalCustomer, by: forDraft ? customerCreate.agentName(m.from) || null : null });
           if (d.empty && (await cartDraft.offerAdvance(this, m.chatId, order))) return reply(cartDraft.TEXT.advanceAsked);
           if (d.empty) return reply(cartDraft.TEXT.empty);
-          const asked = await reply(d.sent ? cartDraft.TEXT.draftAbove : d.lines.map((l, i) => `${i + 1}. ${l.partNo} × ${l.qty}`).join(String.fromCharCode(10)) + String.fromCharCode(10, 10) + cartDraft.TEXT.draft(d.again)); order.confirmAskedAt = new Date().toISOString(); // the haan answers the draft
+          const asked = await reply(d.sent ? cartDraft.TEXT.draftAbove : d.lines.map((l, i) => `${i + 1}. ${l.partNo} × ${l.qty}`).join(String.fromCharCode(10)) + String.fromCharCode(10, 10) + cartDraft.TEXT.inWords(d.again)); order.confirmAskedAt = new Date().toISOString(); // the haan answers the draft
           store.save();
           return asked;
         }
@@ -4774,7 +4850,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     approvalLog.record({ kind: 'mrp', id: issue.id, event: 'reported', by: issue.reporterName || issue.from, part: issue.partNo, portalMrp, detail: issue.text.slice(0, 160) });
     const sure = await this.sendMrpToTeam(issue, photo);
     // Our people by name to our own staff only; a customer hears "our MRP team" (founder: no staff names to customers).
-    const names = staff ? mrpIssues.team().map((x) => x.name).join(', ') : '';
+    // In a customer's group the customer reads the reply whoever asked (founder, 7 Dec, "Fix 8"; live, Motorrific,
+    // 5 Dec: "Hamari team (Accounts Team,, Ujjwal)") — no names there.
+    const theirGroup = Boolean(m.whapiGroup && require('../core/groupCustomer').get(m.chatId));
+    const names = staff && !theirGroup ? mrpIssues.team().map((x) => x.name).join(', ') : '';
     return reply(
       sure
         ? t(
@@ -5007,7 +5086,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       try {
         // Outside the 24h window a plain text is silently dropped (escalation.ensureWindow).
         await escalation.ensureWindow(this.transport, phone, 'Account approval coming — details follow');
-        const sentId = await this.sendForApproval(phone, text, form.answers.requestId);
+        // A shop with no board (customerCreate.boardReview): the photo the agent sent goes with it, the text as its caption.
+        const photo = step.photo && this.transport.sendImage ? step.photo : null;
+        const sentId = photo ? await this.transport.sendImage(phone, Buffer.from(photo.b64, 'base64'), photo.mime, text) : await this.sendForApproval(phone, text, form.answers.requestId);
+        if (photo) customerCreate.noteSummary(await this.sendApprovalButtons(phone, form.answers.requestId, form.answers.name), form.answers.requestId);
         customerCreate.noteSummary(sentId, form.answers.requestId);
         deliveryWatch.track(sentId, { ref: form.answers.requestId, to: phone, requesterChat: this.isOperator(m) ? m.chatId : null });
       } catch (e) {
@@ -5055,6 +5137,35 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         }
         return reply(t(`${decision.requestId} is closed — +${req.answers.phone} already has an account: ${have.name}. Nothing more to do.`, `${decision.requestId} band kar diya — +${req.answers.phone} ka account pehle se hai: ${have.name}. Aur kuch nahi karna.`));
       }
+    }
+
+    // A SHOP WITH NO BOARD (founder, 5 Dec; customerCreate.boardReview): OK carries the agent's form on where it
+    // stopped, with no board asked; NO stops the form. Nothing is created either way here.
+    if (req.answers.kind === 'board-review') {
+      customerCreate.unpark(decision.requestId);
+      const formChat = req.chatId || req.answers.phone;
+      const firm = req.answers.name || (req.answers.phone ? '+' + req.answers.phone : decision.requestId);
+      const ft = lang.for(formChat);
+      const toAgent = async (text) => {
+        try {
+          const id = await this.transport.sendToChat(formChat, text);
+          this.recordOutgoing(formChat, id, text);
+        } catch (e) {
+          store.log(this.key, `${decision.requestId}: could not tell ${formChat}: ${String((e && e.message) || e).slice(0, 80)}`);
+        }
+      };
+      if (!decision.yes) {
+        const why = decision.why ? ': ' + decision.why : '';
+        store.log(this.key, `${decision.requestId} (no shop board) rejected by ${who} — form stopped`);
+        approvalLog.record({ kind: 'account', id: decision.requestId, event: 'rejected', by: who, note: 'no shop board' + why, ...approvalLog.accountFacts(req.answers) });
+        await toAgent(ft(`❌ ${firm} (${decision.requestId}) — ${who} did not OK the account without a shop board${why}. The customer form is stopped.`, `❌ ${firm} (${decision.requestId}) — ${who} ne bina board ke account ka OK nahi diya${why}. Customer form band kar diya.`));
+        return reply(t('Rejected — the customer form is stopped and the agent is told.', 'Reject kar diya — customer form band, agent ko bata diya.'));
+      }
+      const next = customerCreate.resumeAfterBoard(req, who, ft);
+      store.log(this.key, `${decision.requestId} (no shop board) OK'd by ${who}`);
+      approvalLog.record({ kind: 'account', id: decision.requestId, event: 'no board OK', by: who, ...approvalLog.accountFacts(req.answers) });
+      await toAgent(ft(`✅ ${who} has OK'd ${firm} without a shop board (${decision.requestId}). Let us carry on —`, `✅ ${who} ne ${firm} ka account bina board ke OK kar diya (${decision.requestId}). Form aage badhate hain —`) + (next ? '\n\n' + next : ''));
+      return reply(t(`Done — ${req.byName || 'the agent'} carries on the form without a board.`, `Ho gaya — ${req.byName || 'agent'} ka form bina board ke aage badhega.`));
     }
 
     // A GST REVIEW, not a finished form. There is nothing to create yet:
@@ -5679,6 +5790,17 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     // batata hoon"). A photo is read at once but answered only when no more
     // come for PHOTO_ALBUM_WAIT_MS (8 s) - then all of them together, in one reply.
     const att = read.attachment;
+    // A PHOTO OF OUR OWN BILL from a customer (core/billReturns.fromPhoto, 7 Dec — Goel Auto Spares): a return written
+    // on it goes to the returns people; a bill with nothing written is asked about. Never read as a new order.
+    if (att && att.kind === 'photo' && att.docType === 'invoice' && m.mediaBase64 && !(this.isOperator(m) || salesOrder.isSalesPerson(m.from) || customerCreate.agentName(m.from))) {
+      const bill = await require('../core/billReturns')
+        .fromPhoto(this, { buffer: Buffer.from(m.mediaBase64, 'base64'), mime: m.mediaMime, chatId: m.chatId, caption: m.body }, t)
+        .catch((e) => (store.log(this.key, `${m.chatId}: bill photo not checked for a return: ${String((e && e.message) || e).slice(0, 100)}`), null));
+      if (bill && bill.reply) {
+        if (albums.has(m.chatId)) await this.flushAlbum(m.chatId);
+        return reply(bill.reply);
+      }
+    }
     if (att && att.kind === 'photo' && !att.forForm && albumWaitMs() > 0) return this.collectPhoto(m, text, att, reply, t);
     // Anything else while photos are being collected: they are answered first,
     // so nothing is answered out of order.
@@ -5799,17 +5921,26 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
   collectPhoto(m, text, attachment, reply, t) {
     let a = albums.get(m.chatId);
     if (!a) {
-      a = { items: [] };
+      a = { items: [], first: Date.now() };
       albums.set(m.chatId, a);
     }
     a.items.push({ m, text, attachment });
     a.reply = reply;
     a.t = t;
     clearTimeout(a.timer);
-    a.timer = setTimeout(() => {
-      this.flushAlbum(m.chatId).catch((e) => store.log(this.key, `photo album for ${m.chatId} failed: ${String((e && e.message) || e).slice(0, 100)}`));
-    }, albumWaitMs());
-    if (a.timer.unref) a.timer.unref();
+    const arm = () => {
+      a.timer = setTimeout(() => {
+        // Another photo of this chat still being fetched or read: wait for it (bounded by albumMaxMs).
+        const coming = require('../core/mediaPending').count(m.chatId);
+        if (coming > 0 && Date.now() - (a.first || 0) < albumMaxMs() && albums.get(m.chatId) === a) {
+          store.log(this.key, `${m.chatId}: album waits — ${coming} more photo(s) on the way`);
+          return arm();
+        }
+        this.flushAlbum(m.chatId).catch((e) => store.log(this.key, `photo album for ${m.chatId} failed: ${String((e && e.message) || e).slice(0, 100)}`));
+      }, albumWaitMs());
+      if (a.timer.unref) a.timer.unref();
+    };
+    arm();
     store.log(this.key, `${m.chatId}: photo ${a.items.length} held for the album (${(attachment.lines || []).length} line(s) read)`);
     return true;
   }
@@ -6190,6 +6321,17 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     // went out 17 times, often a second before the answer - only when slow.
     const holdMs = m.whapiGroup ? Math.max(config.agent.holdingAfterMs, Number(process.env.GROUP_HOLDING_AFTER_MS || 45000)) : config.agent.holdingAfterMs;
     const hold = holdMs > 0 ? setTimeout(() => {
+      // ONCE, NOT ONCE PER TURN (founder, 7 Dec, "Fix 1–4"; live, GUPTA, RAHUL CAR SHINGAR, NATIONAL: four or five
+      // "check kar raha hoon" in a row, one for every photo's turn). A chat that heard it in the last
+      // HOLDING_ONCE_MIN (10) minutes, or got any answer from us in the last minute, is not told again.
+      const said = holdingSaid.get(m.chatId) || 0;
+      const lastUs = [...conversation.turns(m.chatId)].reverse().find((x) => x.role === 'us');
+      if (Date.now() - said < holdingOnceMs() || (lastUs && Date.now() - (lastUs.at || 0) < 60 * 1000)) {
+        store.log(this.key, `${m.chatId}: still working after ${Math.round(holdMs / 1000)}s — "one moment" already said, not again`);
+        return;
+      }
+      holdingSaid.set(m.chatId, Date.now());
+      if (holdingSaid.size > 2000) holdingSaid.delete(holdingSaid.keys().next().value);
       store.log(this.key, `${m.chatId}: still working after ${Math.round(holdMs / 1000)}s — "one moment" sent`);
       // In a group the answer is checked before it goes and may take minutes
       // (founder, 28 Oct): said once, so nobody waits wondering.
@@ -6455,11 +6597,15 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     return st.rules.find((r) => String(r.type || '').toUpperCase() === type && norm(type === 'BRAND' ? r.brand : r.partNo) === norm(d.target) && String(r.mode || '').toUpperCase() !== 'FLAT') || null;
   }
 
-  async conflictingRule(req) {
+  // opts.current: only a rule still in force (not rejected, end date not past) — 11 Dec, live, Ronak: Customer Testing's
+  // MARUTI 10% and FORD 2% had ended on 3 Dec, and the card offered "MARUTI — 10% → 10%", a change that keeps the
+  // old, past end date (the portal takes a new rule beside an ended one).
+  async conflictingRule(req, opts = {}) {
     const r = req.rule || {};
     const norm = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     const rules = await portal.listDiscountRules();
-    const mine = rules.filter((x) => Number(x.dealer_id) === Number(req.dealerId));
+    const ended = (x) => x.valid_to && new Date(x.valid_to).getTime() < Date.now();
+    const mine = rules.filter((x) => Number(x.dealer_id) === Number(req.dealerId) && (!opts.current || (String(x.approval_status || '').toUpperCase() !== 'REJECTED' && !ended(x))));
     const kind = (x) => String(x.rule_type || '').toUpperCase();
     if (r.kind === 'part') return mine.find((x) => kind(x) === 'ITEM' && norm(x.part_no) === norm(r.target)) || null;
     if (r.kind === 'brand') return mine.find((x) => kind(x) === 'BRAND' && norm(x.brand) === norm(r.target)) || null;
@@ -6489,7 +6635,7 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     if (/^WA-/.test(rid)) {
       const p = customerCreate.parked(rid);
       const a = (p && p.answers) || {};
-      return (a.kind === 'gst-review' ? 'GST waiver: ' : 'New customer: ') + (a.name || a.phone || rid);
+      return (a.kind === 'gst-review' ? 'GST waiver: ' : a.kind === 'board-review' ? 'No shop board: ' : 'New customer: ') + (a.name || a.phone || rid);
     }
     if (rid.startsWith('DSB-')) {
       const b = bulkDiscount.get(rid);
@@ -6629,7 +6775,7 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
         st.row = rows[0];
         st.step = 'confirmCustomer';
         discountSetup.save(m.chatId, st);
-        const card = await salesOrder.customerCard(rows[0], t, { viewer: m.from });
+        const card = await salesOrder.customerCard(rows[0], t, { viewer: m.from, chatId: m.chatId });
         store.log(this.key, `${m.from}: discount for ${rows[0].name}, named by number in the request`);
         return this.answerDiscount({ ...m, body: 'haan', buttonId: 'DSC_YES' }, 'haan', (x) => reply(card + '\n\n' + x), t);
       }
@@ -6644,9 +6790,16 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     }
     // The customer the desk is already on - being ordered for, or just looked
     // up - is offered, with one yes/no, instead of asking for the number again.
+    // THE CUSTOMER THE AGENT CHOSE is taken as it is, with no "…ka discount setup karein?" (founder, 11 Dec: "if agent
+    // select customer then why bot again for confirmation fix this"; live, Ronak: Customer Testing chosen, then asked
+    // that twice). Only one looked up and not chosen is still asked.
     const picked = salesOrder.activeCustomer(m.chatId);
     if (picked && picked.buyerId) {
-      return this.confirmDiscountCustomer(m, st, { ...(picked.raw || {}), id: picked.buyerId, name: picked.name }, reply, t);
+      st.row = { ...(picked.raw || {}), id: picked.buyerId, name: picked.name };
+      st.step = 'confirmCustomer';
+      discountSetup.save(m.chatId, st);
+      store.log(this.key, `${m.from}: discount for ${picked.name}, the customer already chosen — not asked again`);
+      return this.answerDiscount({ ...m, body: 'haan', buttonId: 'DSC_YES' }, 'haan', reply, t);
     }
     const known = salesOrder.lastLookedUp(m.chatId);
     if (known && known.id) return this.confirmDiscountCustomer(m, st, known, reply, t);
@@ -6666,8 +6819,431 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     st.row = row;
     st.step = 'confirmCustomer';
     discountSetup.save(m.chatId, st);
-    const card = await salesOrder.customerCard(row, t, { viewer: m.from });
+    const card = await salesOrder.customerCard(row, t, { viewer: m.from, chatId: m.chatId });
     return reply(card + '\n\n' + t('Set up the discount for this customer? (yes / no)', 'Isi customer ka discount setup karein? (haan / nahi)'));
+  }
+
+  // ONE MESSAGE, ONE CARD (founder, 11 Dec: "after customer selection agent can simply say … maruti pe 10% discount
+  // set kardo then bot skip the default value and make confirmation card … same goes with part-wise discount if bot
+  // find exact part no."). The customer already chosen; a brand the portal knows exactly, or a part number it finds
+  // exactly; the % given. Min qty 1, no max, no amount limits, no end date — the card shows them, and the agent's own
+  // haan sends it (the 'confirm' step, gated as ever). A rule the customer already has on it becomes a change, shown
+  // and sent the same way. -> { quick: true } with the card sent, or { quick: false, why, brandOptions? } and nothing.
+  async quickDiscount(m, row, want, reply, t) {
+    const money = discountSetup.money;
+    // ADDING TO THE CARD THAT IS OPEN (founder, 11 Dec; live, Ronak: MARUTI 10% + FORD 10% on the card, then "HighQ pe
+    // 30% 90 din ke liye aur Easy Star 1350" — the new card had only HI-Q and the oil, MARUTI and FORD gone). Rules
+    // asked while a quick card for the same customer is open go onto it: one said again takes its new value, the
+    // others keep theirs and the duration agreed. Removing or changing one is "edit"; "nahi" / cancel closes the card.
+    {
+      const open = discountSetup.get(m.chatId);
+      const norm = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (open && open.quick && row && Number(open.accountId) === Number(row.id) && ['confirm', 'confirmChange', 'duration', 'bulkConfirm', 'bulkDuration'].includes(open.step)) {
+        const prior = /^bulk/.test(open.step) ? (open.bulk && open.bulk.ok) || [] : open.draft && open.draft.target ? [{ d: open.draft, durSet: open.step !== 'duration' }] : [];
+        const fresh = (Array.isArray(want && want.rules) && want.rules.length ? want.rules : [want]).filter((x) => x && x.target);
+        const key = (k, x) => (k === 'part' ? 'P' : 'B') + norm(x);
+        const said = new Set(fresh.map((x) => key(x.kind === 'part' ? 'part' : 'brand', x.target)));
+        // Said again (a new % or ₹ for one on the card): its duration stays unless this message gives one.
+        const was = (x) => prior.find((p) => key(p.d.kind, p.d.target) === key(x.kind === 'part' ? 'part' : 'brand', x.target)) || null;
+        const freshW = fresh.map((x) => (was(x) ? { ...x, _was: was(x) } : x));
+        const kept = prior.filter((x) => !said.has(key(x.d.kind, x.d.target))).map((x) => ({ kind: x.d.kind, target: x.d.target, percent: x.d.minPrice ? undefined : x.d.value, salePrice: x.d.minPrice || undefined, minQty: x.d.minQty, _prior: x }));
+        if (fresh.length && (kept.length || (/^bulk/.test(open.step) && freshW.some((x) => x._was)))) {
+          store.log(this.key, `${m.chatId}: ${fresh.length} rule(s) for ${row.name} onto the open card (${kept.length} kept)`);
+          return this.quickDiscountBatch(m, row, [...freshW, ...kept], want.duration, t);
+        }
+        // The one rule on a single card said again (a new % or ₹): the single card, its duration kept unless said anew.
+        const same = fresh.length === 1 && freshW[0]._was;
+        if (same && same.durSet && same.d.durationLabel && !want.durationKnown && !(want.duration && this.durationSaid(m, want.duration))) want = { ...fresh[0], durationKnown: { days: same.d.days || null, label: same.d.durationLabel } };
+      }
+    }
+    // SEVERAL IN ONE MESSAGE ("maruti 10%, hyundai 8%, milex 33%") — one card, one haan, one batch (founder, 11 Dec).
+    const many = Array.isArray(want && want.rules) ? want.rules.filter((x) => x && x.target) : [];
+    if (many.length > 1) return this.quickDiscountBatch(m, row, many, want.duration, t);
+    if (many.length === 1) want = { ...many[0], duration: want.duration || many[0].duration };
+    // A SALE PRICE IN ₹ for a part (founder, 11 Dec: "add ₹ price too") — turned into a % against the portal's MRP.
+    const price = want && want.salePrice != null && want.salePrice !== '' ? Number(want.salePrice) : null;
+    let pct = Number(want && want.percent);
+    if (price == null && !(pct > 0 && pct < 100)) return { quick: false, why: 'the discount must be a % between 0 and 100' };
+    if (!row || !row.id) return { quick: false, why: 'no customer is chosen' };
+    const kind = want.kind === 'part' ? 'part' : 'brand';
+    if (price != null && kind === 'brand') return { quick: false, why: 'a brand takes a % only, not a price in ₹' };
+    const asked = String(want.target || '').trim();
+    if (!asked) return { quick: false, why: `which ${kind} was not said` };
+    const norm = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const minQ = Number(want.minQty);
+    if (want.minQty != null && !(minQ >= 1 && minQ <= 100000)) return { quick: false, why: 'the minimum quantity must be a whole number, 1 or more' };
+    const d = { kind, value: pct, minQty: minQ >= 1 ? Math.round(minQ) : 1, maxQty: null, minAmount: null, maxAmount: null };
+    if (kind === 'brand') {
+      const f = await require('../core/discountCheck').findBrand(asked);
+      if (f.options) return { quick: false, why: `"${asked}" matches more than one brand`, brandOptions: f.options.slice(0, 9) };
+      if (!f.pick) return { quick: false, why: `"${asked}" is not a brand on the portal${f.near && f.near.length ? ' — did you mean ' + f.near.slice(0, 4).join(' / ') + '? ask them' : ''}`, brandOptions: f.near && f.near.length ? f.near : undefined };
+      d.target = f.pick;
+    } else {
+      const [line] = await availability.resolve([{ item: asked, qty: 1 }]).catch(() => []);
+      const found = line && line.source !== 'unidentified' && line.source !== 'unknown' && line.partNo;
+      if (!found || norm(line.partNo) !== norm(asked)) return { quick: false, why: `part number "${asked}" is not found exactly on the portal` };
+      d.target = line.partNo;
+      d.partName = discountSetup.partNameOf(line, d.target) || null;
+      const mrp = await this.mrpOf(d.target, Number(row.id));
+      if (mrp) d.mrp = mrp;
+      if (price != null) {
+        if (!d.mrp) return { quick: false, why: `the portal has no MRP for ${d.target}, so a price in ₹ cannot be turned into a % — give a % instead` };
+        const p = discountSetup.pctFromPrice(d.mrp, price);
+        if (p === null) return { quick: false, why: `the price ₹${price} must be below the MRP (₹${d.mrp})` };
+        pct = p;
+        d.value = p;
+        d.minPrice = price;
+      }
+    }
+    const accountId = Number(row.id);
+    const dl = await portal.dealerIdForAccount(accountId, row).catch((e) => ({ dealerId: null, why: require('../core/portalWhy').plainWhy(e).en }));
+    if (!dl.dealerId) return { quick: false, why: `a discount cannot be set for ${row.name}: ${dl.why}` };
+    const agent = customerCreate.agentName(m.from);
+    const st = {
+      mode: 'change',
+      step: 'confirm',
+      draft: d,
+      count: 0,
+      quick: true,
+      setBy: agent || m.profileName || m.from,
+      customer: row.name,
+      accountId,
+      dealerId: dl.dealerId,
+      odooPartnerId: dl.odooPartnerId || null,
+      lookedUpRow: { ...row },
+    };
+    st.rules = await this.loadDiscountRules(st);
+    d.ruleName = discountSetup.ruleName(st.customer, d.target, d.value);
+    salesOrder.rememberLookedUp(m.chatId, row);
+    const same = this.sameRuleOf(st, d);
+    if (same && Number(same.value) === Number(pct)) return { quick: false, why: `${st.customer} already has ${d.target} at ${pct}% — nothing to change` };
+    // HOW LONG IS ALWAYS ASKED unless the message said it (founder, 11 Dec: "duration questions is mandatory if its not
+    // in message then bot ask this question"). A change keeps its rule's own dates, so it is not asked there.
+    // want.durationKnown: the duration already agreed on the card being edited (editDiscount) — kept, not asked again.
+    const dur = want.durationKnown || (want.duration && this.durationSaid(m, want.duration) ? this.saneDuration(want.duration) : null);
+    if (want.duration && !dur) store.log(this.key, `${m.chatId}: quick discount — duration "${want.duration}" not taken (not in the agent's own words, or out of range); asking`);
+    if (!same && !dur) {
+      st.step = 'duration';
+      discountSetup.save(m.chatId, st);
+      store.log(this.key, `${m.chatId}: quick discount ${d.kind} ${d.target} ${pct}% for ${st.customer} — asking how long`);
+      await this.askDiscount(
+        m,
+        t(`${d.target} — ${pct}% for ${st.customer}.\nFor how long? (e.g. 30 days, 3 months, 1 year, or "always")`, `${d.target} — ${pct}% (${st.customer}).\nKitne time ke liye? (jaise 30 din, 3 mahine, 1 saal, ya "hamesha")`),
+        undefined,
+        t,
+      );
+      return { quick: true, askedDuration: true };
+    }
+    if (dur) {
+      d.days = dur.days;
+      d.durationLabel = dur.label;
+    }
+    if (same) {
+      st.rule = same;
+      st.step = 'confirmChange';
+      discountSetup.save(m.chatId, st);
+      store.log(this.key, `${m.chatId}: quick discount ${d.target} ${pct}% for ${st.customer} — already has rule #${same.id} at ${same.value}%, shown as a change`);
+      const priced = d.mrp ? `\nMRP ${money(d.mrp)}: ${money(discountSetup.priceAt(d.mrp, same.value))} → ${money(discountSetup.priceAt(d.mrp, pct))}` : '';
+      await this.askDiscount(
+        m,
+        t(
+          `${st.customer} already has a ${d.target} rule: ${same.value}%. There can be only one, so this changes it to *${pct}%*.${priced}\n\nSend this change for approval?`,
+          `${st.customer} ka ${d.target} pe pehle se ${same.value}% ka rule hai. Ek ${kind === 'part' ? 'part' : 'brand'} pe ek hi rule hota hai — isi ko *${pct}%* kar dete hain.${priced}\n\nYe change approval ke liye bhejun?`,
+        ),
+        [
+          { id: 'DSC_YES', title: t('Yes', 'Haan') },
+          { id: 'DSC_NO', title: t('No', 'Nahi') },
+        ],
+        t,
+      );
+      return { quick: true, change: true };
+    }
+    discountSetup.save(m.chatId, st);
+    store.log(this.key, `${m.chatId}: quick discount ${d.kind} ${d.target} ${pct}% for ${st.customer} — defaults taken, card shown`);
+    const priced = d.mrp ? `\nMRP ${money(d.mrp)} → ${money(discountSetup.priceAt(d.mrp, d.value))}` : '';
+    await this.askDiscount(m, discountSetup.describe(d, t) + priced + '\n\n' + t('Send this rule to the Dealer Portal for approval?', 'Ye rule Dealer Portal pe approval ke liye bhejun?'), [
+      { id: 'DSC_YES', title: t('Yes', 'Haan') },
+      { id: 'DSC_NO', title: t('No, start again', 'Nahi, dobara') },
+    ], t);
+    return { quick: true };
+  }
+
+  // Several brands / exact parts with their % in one message: each checked as one rule (core/discountCheck — the
+  // portal's brand, the part and its MRP, a rule already there becomes a change); a part not found EXACTLY is left
+  // out and said so, never swapped for a near one. How long is asked once for the new rules unless the message said
+  // it; then ONE card, and the agent's own haan sends them as one batch (bulkDiscountSend: OK DSB-… decides all).
+  async quickDiscountBatch(m, row, wants, duration, t) {
+    if (!row || !row.id) return { quick: false, why: 'no customer is chosen' };
+    const accountId = Number(row.id);
+    const dl = await portal.dealerIdForAccount(accountId, row).catch((e) => ({ dealerId: null, why: require('../core/portalWhy').plainWhy(e).en }));
+    if (!dl.dealerId) return { quick: false, why: `a discount cannot be set for ${row.name}: ${dl.why}` };
+    const norm = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const input = wants.slice(0, 20).map((w, i) => ({ row: i + 1, kind: w.kind === 'part' ? 'part' : 'brand', target: String(w.target).trim(), percent: w.percent, salePrice: w.kind === 'part' ? w.salePrice : undefined, minQty: w.minQty }));
+    const priorOf = (r) => (wants[r - 1] && wants[r - 1]._prior) || null;
+    const wasOf = (r) => (wants[r - 1] && wants[r - 1]._was) || null;
+    const durSaid = duration && this.durationSaid(m, duration) ? this.saneDuration(duration) : null;
+    // A brand given a price in ₹: left out and said so (a brand takes a % only).
+    const brandPriced = wants.slice(0, 20).map((w, i) => ({ w, row: i + 1 })).filter((x) => x.w.kind !== 'part' && x.w.salePrice != null && x.w.salePrice !== '' && !(Number(x.w.percent) > 0));
+    const checked = await bulkDiscount.checkAll(input, { row: { id: accountId, name: row.name }, dealer: { dealerId: dl.dealerId }, bot: this });
+    const asked = (x) => input.find((r) => r.row === x.row) || {};
+    const ok = [];
+    // One already on the open card and said again under another name (HighQ / HI-Q): the new one counts, quietly.
+    const bad = checked.bad.filter((b) => !brandPriced.some((x) => x.row === b.row) && !(priorOf(b.row) && /already in this sheet above/.test(String(b.why)))).map((b) => ({ target: b.target, why: String(b.why).replace(/is already in this sheet above/, 'is said twice — the first one is taken') }));
+    for (const w of wants.slice(20)) bad.push({ target: w.target, why: 'only 20 rules at a time — send this one again after' });
+    for (const x of brandPriced) bad.push({ target: x.w.target, why: 'a brand takes a % only, not a price in ₹' });
+    for (const x of checked.ok) {
+      const a = asked(x);
+      if (x.d.kind === 'part' && norm(x.d.target) !== norm(a.target)) bad.push({ target: a.target, why: 'not found exactly as a part number' });
+      else {
+        // From the open card, at the same value: its duration stays as agreed.
+        // From the open card: its duration stays as agreed — also when only its % / ₹ was said again, unless this
+        // message gives a new one (11 Dec, live, Ronak: "Easy Star 1390 rupaye karna hai" asked "kitne time?" again).
+        const p = priorOf(x.row) || (!durSaid && wasOf(x.row));
+        if (p && !x.change && p.durSet) Object.assign(x, { durSet: true }), Object.assign(x.d, { days: p.d.days, durationLabel: p.d.durationLabel });
+        ok.push(x);
+      }
+    }
+    if (!ok.length) return { quick: false, why: 'none of them can be set: ' + bad.map((b) => `${b.target} — ${b.why}`).join('; ') };
+    const st = {
+      mode: 'change',
+      step: 'bulkConfirm',
+      draft: {},
+      count: 0,
+      quick: true,
+      setBy: customerCreate.agentName(m.from) || m.profileName || m.from,
+      customer: row.name,
+      accountId,
+      dealerId: dl.dealerId,
+      odooPartnerId: dl.odooPartnerId || null,
+      lookedUpRow: { ...row },
+      bulk: { ok, bad, by: 'message' },
+    };
+    salesOrder.rememberLookedUp(m.chatId, row);
+    const dur = duration && this.durationSaid(m, duration) ? this.saneDuration(duration) : null;
+    // The duration in this message is for the rules said in it — one already on the open card keeps its own, or is asked.
+    if (dur) this.setBatchDuration(st, dur, true, (x) => !priorOf(x.row));
+    if (this.batchNeedsDuration(st).length) {
+      // ONE BY ONE (founder, 11 Dec: "bot ask one by one duration question for each brand").
+      st.step = 'bulkDuration';
+      discountSetup.save(m.chatId, st);
+      store.log(this.key, `${m.chatId}: quick discount batch for ${row.name} — ${ok.length} ready, ${bad.length} not; asking how long, rule by rule`);
+      const list = ok.map((x, i) => `${i + 1}. ${bulkDiscount.ruleLine(x)}`).join('\n');
+      await this.askDiscount(m, `*${row.name}*\n${list}\n\n` + this.batchDurationAsk(st, t), undefined, t);
+      return { quick: true, askedDuration: true, ready: ok.length, notTaken: bad };
+    }
+    discountSetup.save(m.chatId, st);
+    store.log(this.key, `${m.chatId}: quick discount batch for ${row.name} — ${ok.length} ready, ${bad.length} not; card shown`);
+    await this.askDiscount(m, this.quickBatchCard(st, t), [
+      { id: 'DSC_YES', title: t('Yes', 'Haan') },
+      { id: 'DSC_NO', title: t('No', 'Nahi') },
+    ], t);
+    return { quick: true, ready: ok.length, notTaken: bad };
+  }
+
+  // CHANGING THE CARD (founder, 11 Dec: "bot should be agentic and understand the msg do what agent saying with
+  // guardrails"; live, Shubham Maurya at the FORD 7% card: "Brand ford nahi rahega, usko Maruti kar do"). What the
+  // agent changes — brand or part, %, ₹ price, how long, min qty; on a card of several, which one, or removing / adding
+  // one — is put through the same checks as when it was first asked (the portal's brand, the exact part, 0–100%, a
+  // price below MRP, a duration in his own words, one rule per brand or part). A change that fails keeps the old card.
+  // The new card is shown, and only his own haan after it sends.
+  // ch: { which?, remove?, kind?, target?, percent?, salePrice?, duration?, minQty? }
+  // -> { ok: true, card shown } | { ok: false, why } (nothing changed)
+  async editDiscount(m, ch, t) {
+    const st = discountSetup.get(m.chatId);
+    if (!st) return { ok: false, why: 'no discount is being set up' };
+    ch = ch || {};
+    if (st.bulk && st.bulk.by === 'message' && ['bulkDuration', 'bulkConfirm'].includes(st.step)) return this.editDiscountBatch(m, st, ch, t);
+    const d = st.draft || {};
+    if (!['confirm', 'confirmChange', 'duration', 'valueMode', 'value', 'minQty', 'maxQty', 'minAmount', 'maxAmount'].includes(st.step) || !d.target || !st.accountId) {
+      return { ok: false, why: 'there is no rule on a card to change yet — answer the question the setup is on' };
+    }
+    if (ch.remove) return { ok: false, why: 'one rule only — to drop it, say no (nothing is sent)' };
+    const kind = ch.kind || d.kind;
+    const target = ch.target || d.target;
+    const sameThing = String(target).toUpperCase().replace(/[^A-Z0-9]/g, '') === String(d.target).toUpperCase().replace(/[^A-Z0-9]/g, '') && kind === d.kind;
+    const want = { kind, target, minQty: ch.minQty != null ? ch.minQty : d.minQty || 1 };
+    if (ch.percent != null) want.percent = ch.percent;
+    else if (ch.salePrice != null) want.salePrice = ch.salePrice;
+    else if (d.minPrice && sameThing && kind === 'part') want.salePrice = d.minPrice;
+    else want.percent = d.value;
+    if (ch.duration) want.duration = ch.duration;
+    else if (d.durationLabel) want.durationKnown = { days: d.days == null ? null : d.days, label: d.durationLabel };
+    const row = st.lookedUpRow && st.lookedUpRow.id ? st.lookedUpRow : { id: st.accountId, name: st.customer };
+    const before = JSON.parse(JSON.stringify(st));
+    discountSetup.cancel(m.chatId);
+    const r = await this.quickDiscount(m, row, want, null, t).catch((e) => ({ quick: false, why: String((e && e.message) || e).slice(0, 120) }));
+    if (!r.quick) {
+      discountSetup.save(m.chatId, before);
+      store.log(this.key, `${m.chatId}: discount card change refused (${r.why}) — the card stays as it was`);
+      return { ok: false, why: r.why, ...(r.brandOptions ? { brandOptions: r.brandOptions } : {}) };
+    }
+    if (ch.duration && !want.durationKnown && r.askedDuration) store.log(this.key, `${m.chatId}: discount card change — "${ch.duration}" not in his own words, how long asked`);
+    store.log(this.key, `${m.chatId}: discount card changed: ${JSON.stringify(ch).slice(0, 160)}`);
+    return { ok: true, askedDuration: Boolean(r.askedDuration), change: Boolean(r.change) };
+  }
+
+  // The same, on a card of several (quickDiscountBatch). which: the rule's number on the card, or its brand / part.
+  async editDiscountBatch(m, st, ch, t) {
+    const norm = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const ok = st.bulk.ok;
+    let i = -1;
+    if (ch.which != null && /^\d+$/.test(String(ch.which).trim())) i = Number(ch.which) - 1;
+    else if (ch.which) i = ok.findIndex((x) => norm(x.d.target) === norm(ch.which));
+    if (i < 0 && ch.target && !ch.which) i = ok.findIndex((x) => norm(x.d.target) === norm(ch.target));
+    const adding = i < 0 && ch.target && !ch.which && !ch.remove;
+    if (!adding && (i < 0 || i >= ok.length)) return { ok: false, why: `which rule? say its number on the card (1 to ${ok.length}) or its brand / part` };
+    const before = JSON.parse(JSON.stringify(st));
+    const fail = (why) => (discountSetup.save(m.chatId, before), { ok: false, why });
+    if (ch.remove) {
+      const gone = ok.splice(i, 1)[0];
+      if (!ok.length) {
+        discountSetup.cancel(m.chatId);
+        store.log(this.key, `${m.chatId}: discount batch — the last rule removed, nothing left, closed`);
+        await this.askDiscount(m, t('Removed — no rule left, so nothing will be sent.', 'Hata diya — koi rule nahi bacha, kuch nahi bhejenge.'), undefined, t);
+        return { ok: true, closed: true };
+      }
+      store.log(this.key, `${m.chatId}: discount batch — ${gone.d.target} removed`);
+    } else {
+      const old = adding ? null : ok[i];
+      const kind = ch.kind || (old ? old.d.kind : 'brand');
+      const target = ch.target || (old && old.d.target);
+      if (adding && ch.percent == null && ch.salePrice == null) return fail(`how much for ${ch.target}? a % (or a ₹ price for a part)`);
+      const input = { row: 1, kind, target };
+      if (ch.percent != null) input.percent = ch.percent;
+      else if (ch.salePrice != null) input.salePrice = ch.salePrice;
+      else if (old && old.d.minPrice && kind === 'part') input.salePrice = old.d.minPrice;
+      else input.percent = old.d.value;
+      if (ch.minQty != null) input.minQty = ch.minQty;
+      else if (old) input.minQty = old.d.minQty;
+      const checked = await bulkDiscount.checkAll([input], { row: { id: st.accountId, name: st.customer }, dealer: { dealerId: st.dealerId }, bot: this });
+      const x = checked.ok[0];
+      if (!x) return fail((checked.bad[0] && checked.bad[0].why) || 'that cannot be set');
+      if (x.d.kind === 'part' && norm(x.d.target) !== norm(target)) return fail(`part number "${target}" is not found exactly on the portal`);
+      if (ok.some((y, j) => j !== i && y.d.kind === x.d.kind && norm(y.d.target) === norm(x.d.target))) return fail(`${x.d.target} is already on the card`);
+      const sameThing = old && norm(old.d.target) === norm(x.d.target);
+      if (sameThing && old.durSet && !ch.duration) {
+        x.d.days = old.d.days;
+        x.d.durationLabel = old.d.durationLabel;
+        x.durSet = true;
+      }
+      if (adding) ok.push(x);
+      else ok[i] = x;
+    }
+    if (ch.duration && !ch.remove) {
+      const x = adding ? ok[ok.length - 1] : ok[i];
+      const dur = this.durationSaid(m, ch.duration) ? this.saneDuration(ch.duration) : null;
+      if (dur && !x.change) {
+        x.d.days = dur.days;
+        x.d.durationLabel = dur.label;
+        x.durSet = true;
+      } else if (!dur) store.log(this.key, `${m.chatId}: discount batch change — "${ch.duration}" not in his own words or out of range, asked`);
+    }
+    store.log(this.key, `${m.chatId}: discount batch card changed: ${JSON.stringify(ch).slice(0, 160)}`);
+    if (this.batchNeedsDuration(st).length) {
+      st.step = 'bulkDuration';
+      discountSetup.save(m.chatId, st);
+      const list = ok.map((x, k) => `${k + 1}. ${bulkDiscount.ruleLine(x)}`).join('\n');
+      await this.askDiscount(m, `*${st.customer}*\n${list}\n\n` + this.batchDurationAsk(st, t), undefined, t);
+      return { ok: true, askedDuration: true };
+    }
+    st.step = 'bulkConfirm';
+    discountSetup.save(m.chatId, st);
+    await this.askDiscount(m, this.quickBatchCard(st, t), [
+      { id: 'DSC_YES', title: t('Yes', 'Haan') },
+      { id: 'DSC_NO', title: t('No', 'Nahi') },
+    ], t);
+    return { ok: true };
+  }
+
+  // A duration read from words, within reason: up to 5 years, or none ("16510M68K10 ke 5 pc" is not 16510 days).
+  saneDuration(text) {
+    const dur = discountSetup.readDuration(text);
+    if (!dur) return null;
+    if (dur.days != null && (dur.days < 1 || dur.days > 1825)) return null;
+    return dur;
+  }
+
+  // Did the agent himself say this duration? Its number(s), or an "always" word, in his own message. Outside the
+  // assistant (no _said) it is his own by definition.
+  durationSaid(m, dur) {
+    const own = String((m && m._said) || '').toLowerCase();
+    if (!m || !m._said) return true;
+    const nums = String(dur || '').match(/\d+(?:\.\d+)?/g);
+    // A number counts only with a time word after it ("30 din", "3 mahine") — or as his whole reply to the duration
+    // question ("30"). The 10 of "maruti 10%" is not 10 days.
+    const unit = '\\s*(din|dino|day|days|d|mahin\\w*|month\\w*|mon|mth|saal|sal|year\\w*|yr\\w*|varsh|haft\\w*|week\\w*|wk)\\b';
+    if (nums) return nums.every((n) => new RegExp('^\\s*' + n.replace('.', '\\.') + '\\s*$').test(own) || new RegExp('(^|[^0-9.])' + n.replace('.', '\\.') + unit).test(own));
+    return /(hamesha|always|forever|no end|unlimited|koi limit|lifetime|permanent|skip)/.test(own);
+  }
+
+  // The new rules of a batch still without a duration given, in order (a change keeps its own dates).
+  batchNeedsDuration(st) {
+    return st.bulk.ok.filter((x) => !x.change && !x.durSet);
+  }
+
+  // "(1/3) MILEX — 33%: kitne time ke liye?" — the next rule without a duration.
+  batchDurationAsk(st, t) {
+    const all = st.bulk.ok.filter((x) => !x.change);
+    const x = this.batchNeedsDuration(st)[0];
+    if (!x) return '';
+    const n = all.indexOf(x) + 1;
+    const how = x.d.minPrice ? `₹${x.d.minPrice}` : `${x.d.value}%`;
+    return t(
+      `(${n}/${all.length}) *${x.d.target}* — ${how}: for how long? (e.g. 30 days, 3 months, 1 year, or "always")`,
+      `(${n}/${all.length}) *${x.d.target}* — ${how}: kitne time ke liye? (jaise 30 din, 3 mahine, 1 saal, ya "hamesha")`,
+    );
+  }
+
+  // How long, on every NEW rule of the batch (a change keeps its rule's own dates).
+  // onlyMissing: the rules that have none yet (those kept from an open card keep theirs).
+  setBatchDuration(st, dur, onlyMissing = false, only = null) {
+    for (const x of st.bulk.ok) {
+      if (x.change || (onlyMissing && x.durSet) || (only && !only(x))) continue;
+      x.d.days = dur.days;
+      x.d.durationLabel = dur.label;
+      x.durSet = true;
+    }
+    st.bulk.durationLabel = dur.label;
+  }
+
+  // The one card for a batch from one message: every rule, its validity, and what was left out.
+  quickBatchCard(st, t) {
+    const { ok, bad } = st.bulk;
+    const labels = [...new Set(ok.filter((x) => !x.change).map((x) => x.d.durationLabel))];
+    const durationLabel = labels.length === 1 ? labels[0] : null;
+    const lines = ok.map((x, i) => `${i + 1}. ${bulkDiscount.ruleLine(x)}`);
+    return [
+      `*${st.customer}* — ${t(`${ok.length} discount rule(s)`, `${ok.length} discount rule`)}`,
+      ...lines,
+      t('Min qty 1 each · valid from approval', 'Har rule: min qty 1 · approval ke din se') + (durationLabel ? `, ${durationLabel}` : ''),
+      ...(bad.length ? ['', t('NOT taken:', 'Ye nahi liye:'), ...bad.map((b) => `• ${b.target}: ${b.why}`)] : []),
+      '',
+      t(`Send these ${ok.length} for approval?`, `Ye ${ok.length} approval ke liye bhej dun?`),
+    ].join('\n');
+  }
+
+  // The customer's approved, unexpired rules on the portal, as the setup keeps them (showDiscountRules, quickDiscount).
+  async loadDiscountRules(st) {
+    let rules = [];
+    try {
+      rules = (await portal.listDiscountRules()).filter((r) => Number(r.dealer_id) === Number(st.dealerId) && r.is_active !== false);
+    } catch (e) {
+      store.log(this.key, 'discount rules could not be read: ' + String((e && e.message) || e).slice(0, 80));
+    }
+    rules = rules.filter((r) => String(r.approval_status || '').toUpperCase() === 'APPROVED' && !(r.valid_to && new Date(r.valid_to).getTime() < Date.now()));
+    return rules.slice(0, 9).map((r) => ({
+      id: r.rule_id || r.id,
+      name: r.rule_name,
+      type: r.rule_type,
+      brand: r.brand,
+      partNo: r.part_no,
+      value: Number(r.discount_value),
+      mode: r.discount_mode,
+      minQty: r.min_qty || null,
+      maxQty: r.max_qty || null,
+      validFrom: r.valid_from || null,
+      validTo: r.valid_to || null,
+    }));
   }
 
   async showDiscountRules(m, st, reply, t) {
@@ -6829,12 +7405,25 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     // template; then one yes sends them all for approval as one batch.
     if (['type', 'target', 'bulkConfirm'].includes(st.step) && bulkDiscount.isSheetFile(m)) return this.bulkDiscountFile(m, st, reply, t);
     if (['type', 'target'].includes(st.step) && ['format', 'template', 'sample', 'excel format', 'excel template', 'bulk', 'excel'].includes(String(said || '').trim().toLowerCase())) return this.sendBulkTemplate(m, st, reply, t);
-    if (st.step === 'bulkConfirm') {
-      if (discountSetup.YES.test(said) || m.buttonId === 'DSC_YES') return this.bulkDiscountSend(m, st, reply, t);
-      if (discountSetup.NO.test(said) || discountSetup.LATER.test(said)) {
+    // The card of several rules from one message (quickDiscountBatch): read like the single card — a bare yes or no,
+    // else the model; a message of its own ("16510M68K10 ke 5 pc") is not an answer and goes on, the card waits.
+    if (st.step === 'bulkConfirm' && st.bulk && st.bulk.by === 'message' && !m.buttonId && !/^(haan+|han|ha|yes|ok|okay|ji|bhej do|bhejo|send)[\s.!]*$/i.test(said) && !/^(nahi+|nhi|no|na|mat bhejo|cancel)[\s.!]*$/i.test(said)) {
+      const { answer: ans, say } = await this.readDiscountYesNo(m, said, st.lastAsked || '', { yes: 'send these rules for approval', no: 'do not send them' });
+      if (ans === 'new') return null;
+      if (ans === 'yes') return this.bulkDiscountSend(m, st, reply, t);
+      if (ans === 'no') {
         discountSetup.cancel(m.chatId);
         return reply(t('Okay — nothing sent.', 'Theek hai — kuch nahi bheja.'));
       }
+      return next('bulkConfirm', say || t(`Send these ${st.bulk.ok.length} for approval? Yes or no.`, `Ye ${st.bulk.ok.length} approval ke liye bhej dun? Haan ya Nahi.`));
+    }
+    if (st.step === 'bulkConfirm') {
+      if (discountSetup.YES.test(said) || m.buttonId === 'DSC_YES') return this.bulkDiscountSend(m, st, reply, t);
+      if (discountSetup.NO.test(said) || discountSetup.LATER.test(said) || m.buttonId === 'DSC_NO') {
+        discountSetup.cancel(m.chatId);
+        return reply(t('Okay — nothing sent.', 'Theek hai — kuch nahi bheja.'));
+      }
+      if (st.bulk && st.bulk.by === 'message') return next('bulkConfirm', t(`Send these ${st.bulk.ok.length} for approval? Yes or no.`, `Ye ${st.bulk.ok.length} approval ke liye bhej dun? Haan ya Nahi.`));
       return reply(t('Send these for approval? (yes / no) — or send a corrected file.', 'Ye approval ke liye bhej dun? (haan / nahi) — ya theek ki hui file bhejiye.'));
     }
 
@@ -6931,6 +7520,30 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     // A price question or a part order in the middle is not an answer here.
     // (Only when Gemini did not read it: it tells a question from an answer.)
     if (!read && !m.buttonId && /\b(kitne|kitna|rate|stock|hai kya)\b|\?\s*$/i.test(said) && !['confirm', 'confirmChange'].includes(st.step)) return null;
+
+    // Several rules from one message (quickDiscountBatch): how long, ONE RULE AT A TIME (founder, 11 Dec). Read by the
+    // model above like every step — an order or a question here goes on (intent "new"), never taken as days.
+    if (st.step === 'bulkDuration') {
+      // The agent's own words, not the assistant's: a duration he did not write is not taken.
+      if (m._viaTool && m._said && !this.durationSaid(m, said)) said = m._said;
+      if (discountSetup.NO.test(said) || discountSetup.LATER.test(said)) {
+        discountSetup.cancel(m.chatId);
+        return reply(t('Okay — nothing sent.', 'Theek hai — kuch nahi bheja.'));
+      }
+      const dur = this.saneDuration(said);
+      if (!dur) return next('bulkDuration', t('Like 30 days, 3 months, 1 year — or "always".', 'Jaise 30 din, 3 mahine, 1 saal — ya "hamesha".') + '\n' + this.batchDurationAsk(st, t));
+      const x = this.batchNeedsDuration(st)[0];
+      if (x) {
+        x.d.days = dur.days;
+        x.d.durationLabel = dur.label;
+        x.durSet = true;
+      }
+      if (this.batchNeedsDuration(st).length) return next('bulkDuration', this.batchDurationAsk(st, t));
+      return next('bulkConfirm', this.quickBatchCard(st, t), [
+        { id: 'DSC_YES', title: t('Yes', 'Haan') },
+        { id: 'DSC_NO', title: t('No', 'Nahi') },
+      ]);
+    }
 
     // The request, filed and sent to ARUN SIR for approval on WhatsApp
     // (founder, 30 Sep). On his OK it goes to the Dealer Portal and Prateek
@@ -7213,7 +7826,8 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
         if (!listedPart && /^\s*\d{1,2}\s*$/.test(said)) {
           return next('target', st.lastAsked || t('Which part number?', 'Kaunsa part number?'));
         }
-        if (!listedPart && !ai.partNumberIn(said)) {
+        // THE PART'S NAME searched on the portal: an exact part number is taken, else the matches are listed.
+        const byName = async () => {
           const found = await portal.searchByName(said, 8).catch(() => null);
           const top = ((found && found.top) || []).filter((p) => p && p.partNo);
           const opts = top.map((p) => ({
@@ -7221,11 +7835,15 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
             name: String(p.name || '').split('|').slice(0, 2).map((x) => x.trim()).filter(Boolean).join(' '),
             mrp: p.mrp || null,
           }));
-          if (opts.find(samePart)) listedPart = opts.find(samePart);
-          else if (opts.length) {
-            st.partOptions = opts;
-            return next('target', t(`These parts match "${said}":\n`, `${said} ke ye parts hain:\n`) + st.partOptions.map((p, i) => `${i + 1}. ${p.partNo}${p.name ? ' — ' + p.name : ''}${p.mrp ? ' · MRP ' + money(p.mrp) : ''}`).join('\n') + '\n' + t('Which one? (send the number)', 'Kaunsa? (number bhejiye)'));
-          }
+          if (opts.find(samePart)) return { part: opts.find(samePart) };
+          if (!opts.length) return null;
+          st.partOptions = opts;
+          return { ask: next('target', t(`These parts match "${said}":\n`, `${said} ke ye parts hain:\n`) + st.partOptions.map((p, i) => `${i + 1}. ${p.partNo}${p.name ? ' — ' + p.name : ''}${p.mrp ? ' · MRP ' + money(p.mrp) : ''}`).join('\n') + '\n' + t('Which one? (send the number)', 'Kaunsa? (number bhejiye)')) };
+        };
+        if (!listedPart && !ai.partNumberIn(said)) {
+          const r = await byName();
+          if (r && r.ask) return r.ask;
+          if (r && r.part) listedPart = r.part;
         }
         // Picked from the portal's own search: it is on the portal.
         let [line] = listedPart ? [{ partNo: listedPart.partNo, name: listedPart.name }] : await availability.resolve([{ item: pn, qty: 1 }]).catch(() => []);
@@ -7234,6 +7852,13 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
         if (!listedPart && missed(line) && cut && cut !== pn) {
           const [again] = await availability.resolve([{ item: cut, qty: 1 }]).catch(() => []);
           if (!missed(again)) line = again;
+        }
+        // A NUMBER READ INSIDE A NAME, not on the portal (live, 8 Dec: "Auto cool Motul1 ltr" was cut to "Motul1";
+        // the portal's own part number is "AUTO COOL MOTUL1 LTR"): the whole text is searched by name.
+        if (!listedPart && missed(line) && ai.partNumberIn(said) && /\s/.test(said.trim())) {
+          const r = await byName();
+          if (r && r.ask) return r.ask;
+          if (r && r.part) [line] = [{ partNo: r.part.partNo, name: r.part.name }];
         }
         if (missed(line)) {
           return next('target', t(`${pn} is not on the portal. Send the part number again.`, `${pn} portal pe nahi mila. Part number dobara bhejiye.`));
@@ -7315,6 +7940,13 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
           no: 'do not send it, start the rule again',
         });
         if (ans === 'no') {
+          // A card from one message (quickDiscount): no is "don't send" — closed, not the old questions from the start
+          // (live, 11 Dec, Shubham Maurya: "Nahi" at FORD 7% got "dobara — Brand wise ya Part wise?").
+          if (st.quick) {
+            discountSetup.cancel(m.chatId);
+            store.log(this.key, `${m.chatId}: quick discount ${d.target} ${d.value}% — not sent (his no)`);
+            return reply(t('Okay — not sent. Tell me what to change and I will make the card again.', 'Theek hai — nahi bheja. Kuch badalna ho to bataiye, card dobara bana deta hoon.'));
+          }
           st.draft = {};
           return next('type', t('Again, then — brand-wise or part-wise?', 'Theek hai, dobara — Brand wise ya Part wise?'), this.discountTypeButtons(t));
         }
@@ -7904,6 +8536,15 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
       for (const k of keep) if (now[k] !== undefined) body[k] = now[k];
       body.discount_value = req.rule.value;
       body.valid_from = discountSetup.opensFrom(now.valid_from);
+      // A RULE WHOSE END DATE HAS PASSED (the portal refused a second rule, so this one is changed instead): it runs
+      // again from today for what was approved — its days, or no end — never kept at the old, past date.
+      if (now.valid_to && new Date(now.valid_to).getTime() < Date.now()) {
+        const end = req.rule.days ? new Date(Date.now() + req.rule.days * 24 * 60 * 60 * 1000) : null;
+        if (end) end.setHours(23, 59, 59, 0);
+        body.valid_to = end ? new Date(end.getTime() - end.getTimezoneOffset() * 60000).toISOString().slice(0, 19) : null;
+        body.valid_from = discountSetup.opensFrom(undefined);
+        store.log(this.key, `${req.id}: rule ${req.ruleId} had ended (${String(now.valid_to).slice(0, 10)}) — runs again ${end ? 'till ' + body.valid_to.slice(0, 10) : 'with no end date'}`);
+      }
       body.rule_name = discountSetup.ruleName(req.customer, req.rule.target, req.rule.value, req.by);
       // setBy: the agent who asked (the dashboard's "created by"); the
       // WhatsApp approver beside it.
@@ -10526,8 +11167,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
       if (order.chatId) {
         const at = lang.for(order.chatId);
         const msg = at(
-          `${order.id}: ${LOSS_PART(at)}. It needs approval from the Finance Department. The approval request has not gone yet, so there is no request number yet — the bot sends it again by itself and the request number comes here once it is made.`,
-          `${order.id}: ${LOSS_PART(at)}. Finance Department se approval lena hoga. Approval request abhi nahi gayi, isliye abhi koi request number nahi bana — bot khud dobara bhejega, request number bante hi yahin bataunga.`,
+          `${order.id}: ${LOSS_PART(at, opts.loss)}. It needs approval from the Finance Department. The approval request has not gone yet, so there is no request number yet — the bot sends it again by itself and the request number comes here once it is made.`,
+          `${order.id}: ${LOSS_PART(at, opts.loss)}. Finance Department se approval lena hoga. Approval request abhi nahi gayi, isliye abhi koi request number nahi bana — bot khud dobara bhejega, request number bante hi yahin bataunga.`,
         );
         await this.transport.sendToChat(order.chatId, msg).then((id) => this.recordOutgoing(order.chatId, id, msg)).catch(() => null);
       }
@@ -10641,7 +11282,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
     // ORD-2091's notice named neither the order nor the portal request).
     const req = order.lossPortal && order.lossPortal.requestNumber;
     const ids = [order.id, req ? t(`Request no. ${req}`, `Request no. ${req}`) : null].filter(Boolean).join(' · ');
-    const head = `🔻 *${LOSS_PART(t)}* — ${ids}${cust ? ' · ' + cust : ''}${parts ? '\n' + parts : ''}`;
+    const head = `🔻 *${LOSS_PART(t, d)}* — ${ids}${cust ? ' · ' + cust : ''}${parts ? '\n' + parts : ''}`;
     const text = t(
       `${head}\n\n${LOSS_WAIT(t)}${held ? ` The other ${held} part(s) go in the same request: once approved, the whole order is placed as ONE order and its number comes here; if it is rejected, the whole order is cancelled.` : ' The order number comes here as soon as it is approved.'}`,
       `${head}\n\n${LOSS_WAIT(t)}${held ? ` Baaki ${held} part bhi isi request mein hain: approve hote hi poora order ek hi order mein punch hoga aur order number yahin aayega; reject hua to poora order cancel.` : ' Approve hote hi order number yahin aayega.'}`,
@@ -10700,8 +11341,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
     // THE PARTS THAT CAUSE IT (founder, 13 Oct: "also tell agent which part cause the loss billing").
     const parts = order.lossDetail && order.lossDetail.lines && order.lossDetail.lines.length ? '\n' + lossBilling.agentRows(order.lossDetail).join('\n') : '';
     return t(
-      `${order.id}${req}: ${LOSS_PART(t)}${parts}\n${LOSS_WAIT(t)} You get the order number here as soon as it is approved — nothing is punched yet.`,
-      `${order.id}${req}: ${LOSS_PART(t)}${parts}\n${LOSS_WAIT(t)} Approve hote hi order number yahin milega — abhi punch nahi hua.`,
+      `${order.id}${req}: ${LOSS_PART(t, order.lossDetail)}${parts}\n${LOSS_WAIT(t)} You get the order number here as soon as it is approved — nothing is punched yet.`,
+      `${order.id}${req}: ${LOSS_PART(t, order.lossDetail)}${parts}\n${LOSS_WAIT(t)} Approve hote hi order number yahin milega — abhi punch nahi hua.`,
     );
   }
 
@@ -11467,6 +12108,15 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
     // uses (founder, 18 Nov; live, Shubham Maurya: "haan" to ORD-1960's advance order — the model timed out, the yes
     // was dropped, and the assistant said the parts could not be ordered).
     const v = !read ? advanceOrders.readReply(said, m.buttonId) : read.intent === 'answer' ? String(read.value).toLowerCase() : read.intent === 'quit' ? 'no' : null;
+    // A REPLY TO THE QUESTION THAT IS NEITHER YES NOR NO IS ASKED BACK, ONCE (founder, 7 Dec; live, Nirmal, ORD-2422:
+    // his "Ok" to "advance order mein book kar dun?" was read as unclear and went on to the assistant, which said the
+    // cart was empty; his next "Ha" no longer counted as the answer, and the advance order was never booked). The
+    // question goes again, short, as the newest thing on his screen, so his next yes or no answers it.
+    if (v !== 'yes' && v !== 'no' && read && read.intent === 'unclear' && !rec.askedAgain) {
+      ec.askedAgain(m.chatId);
+      store.log(this.key, `${rec.orderId}: "${said.slice(0, 40)}" is not a clear yes or no — the advance order question asked again`);
+      return reply(ec.again(rec, t));
+    }
     if (v !== 'yes' && v !== 'no') return false;
     ec.close(m.chatId);
     if (v === 'no') {

@@ -233,6 +233,12 @@ function recordPlaced(order) {
   } catch (_) {
     /* a record, never a gate */
   }
+  // Inventory Intelligence demand event (off unless INVENTORY_DEMAND_CAPTURE_ENABLED; never throws).
+  try {
+    require('./inventoryIntelligence/events').onOrderConfirmed(order);
+  } catch (_) {
+    /* a record, never a gate */
+  }
 }
 
 function cancel(order) {
@@ -240,6 +246,11 @@ function cancel(order) {
   order.cancelledAt = new Date().toISOString(); // "recall ORD-…" brings it back the same day (customerBot.cancelledToday)
   if (order.chatId) require('./offeredParts').forget(order.chatId);
   store.save();
+  try {
+    require('./inventoryIntelligence/events').onOrderCancelled(order);
+  } catch (_) {
+    /* a record, never a gate */
+  }
 }
 
 // One line per item, the way a counter salesman answers: part, qty, what the
@@ -588,6 +599,12 @@ async function punch(order, opts = {}) {
   // The bot's number and the portal's, kept together (core/orderMap).
   require('./orderMap').record(order).catch(() => false);
   recordPlaced(order);
+  // Its parts leave the chat's open enquiry, however it was punched (core/enquirySession.ordered).
+  try {
+    require('./enquirySession').ordered(order.chatId, order.portalCustomer && order.portalCustomer.buyerId, (order.lines || []).map((l) => l.partNo || l.item));
+  } catch (_) {
+    /* the order is placed either way */
+  }
 
   const backordered = order.lines.filter((l) => l.source === 'unavailable' || l.partial);
   return {

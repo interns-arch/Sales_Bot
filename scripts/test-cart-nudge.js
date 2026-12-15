@@ -13,6 +13,9 @@ fs.rmSync(SCRATCH, { recursive: true, force: true });
 fs.mkdirSync(SCRATCH, { recursive: true });
 fs.writeFileSync(path.join(SCRATCH, 'state.json'), '{}');
 process.env.DATA_DIR = SCRATCH;
+// The 4 Nov reminder schedule (5 min, 30 min, 3 h, 12 h, 7 days); the 7 Dec default is tested in test-cart-nudge.
+process.env.CART_NUDGE_STEPS_MIN = '5,30,180,720';
+process.env.CART_NUDGE_MAX_DAYS = '7';
 process.env.SHARED_DIR = SCRATCH;
 for (const k of ['DATABASE_URL', 'DEALER_PORTAL_BASE_URL', 'DEALER_PORTAL_USERNAME', 'DEALER_PORTAL_PASSWORD', 'DEALER_PORTAL_TOKEN', 'GEMINI_API_KEY', 'WA_CLOUD_TOKEN', 'WA_PHONE_NUMBER_ID', 'CUSTOMER_BOT_NUMBER', 'WEBHOOK_RELAY_URL', 'ODOO_URL', 'WHAPI_TOKEN', 'WHAPI_URL']) process.env[k] = '';
 process.env.CUSTOMER_TRANSPORT = 'linked';
@@ -240,6 +243,54 @@ async function main() {
     check('a customer cart under 7 days is not stale', !cb.isStaleHeld(age(3), now));
     check('...over 7 days, its agent is asked', cb.isStaleHeld(age(8), now));
     check("our agent's order: still a day", cb.isStaleHeld({ ...age(2), requestedBy: 'A' }, now));
+  }
+
+  console.log('\n[7 Dec] As a salesperson follows up: 2 hours, then 8 hours on; never while the customer waits on us');
+  {
+    const was = { steps: process.env.CART_NUDGE_STEPS_MIN, days: process.env.CART_NUDGE_MAX_DAYS };
+    delete process.env.CART_NUDGE_STEPS_MIN;
+    delete process.env.CART_NUDGE_MAX_DAYS;
+    takeover.active = () => false;
+    availability.resolve = async (lines) => lines.map(() => null);
+    sends = [];
+    const o = cart('ORD-H7A');
+    nudge.arm(G, o.id, 'cart', DAY);
+    await nudge.tick(bot, DAY + 5 * MIN);
+    await nudge.tick(bot, DAY + 30 * MIN);
+    await nudge.tick(bot, DAY + 119 * MIN);
+    check('nothing at 5 minutes, 30 minutes, or just before 2 hours', sends.length === 0, sends.length);
+    await nudge.tick(bot, DAY + 120 * MIN);
+    check('one reminder at 2 hours', sends.length === 1 && /rok rakha hai/.test(sends[0].text), sends);
+    await nudge.tick(bot, DAY + 180 * MIN);
+    check('...not again at 3 hours', sends.length === 1, sends.length);
+    await nudge.tick(bot, DAY + 600 * MIN);
+    check('...one more 8 hours on (8 pm)', sends.length === 2, sends.length);
+    check('stops after 3 days by default', nudge.MAX_DAYS() === 3);
+    nudge.drop(G);
+
+    sends = [];
+    const o2 = cart('ORD-H7B');
+    nudge.arm(G, o2.id, 'cart', DAY);
+    nudge.touch(G, 'Rate galat hai, billing price 56999 hai', DAY + 10 * MIN, { customer: true });
+    check('the customer wrote after our cart: we owe them an answer', nudge.owed(nudge.get(G)) === true, nudge.get(G));
+    await nudge.tick(bot, DAY + 200 * MIN);
+    check('...so no reminder while it waits (Technic, "Rate galat hai")', sends.length === 0, sends.length);
+    nudge.spoke(G, DAY + 201 * MIN);
+    check('we answered: owed no more', nudge.owed(nudge.get(G)) === false);
+    await nudge.tick(bot, DAY + 202 * MIN);
+    check('...and the reminder goes again', sends.length === 1, sends.length);
+    nudge.drop(G);
+
+    sends = [];
+    const o3 = cart('ORD-H7C');
+    nudge.arm(G, o3.id, 'cart', DAY);
+    nudge.touch(G, 'ok sir', DAY + MIN);
+    check('our staff writing does not make it owed (their quiet is teamActive)', nudge.owed(nudge.get(G)) === false);
+    await nudge.tick(bot, DAY + 121 * MIN);
+    check('...the reminder goes at 2 hours from their message', sends.length === 1, sends.length);
+    nudge.drop(G);
+    process.env.CART_NUDGE_STEPS_MIN = was.steps;
+    process.env.CART_NUDGE_MAX_DAYS = was.days;
   }
 
   console.log(`\n${failures ? '❌ ' + failures + ' FAILED' : '✅ all passed'} (${passes} passed)`);

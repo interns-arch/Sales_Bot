@@ -499,16 +499,32 @@ async function apiCall(method, urlPath, body, retry = true, as = 'sales', timeou
   try {
     // A full URL is used as it is: a few portal routes sit outside /api/v1
     // (GET /api/orders/track/{id}).
-    res = await require('../wa/pyTrace').withStep('api', () => fetch(/^https?:\/\//.test(urlPath) ? urlPath : dp.baseUrl + urlPath, {
-      method,
-      headers: {
-        ...cfHeaders(),
-        'Content-Type': 'application/json',
-        Authorization: 'Bearer ' + s.token,
-      },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(timeoutMs || dp.timeoutMs),
-    }));
+    // A REDIRECT KEEPS THE LOGIN (15 Dec, live: POST /finance/approval-requests answered 307 to http://…/ — fetch follows
+    // it as another origin and drops Authorization, so the portal said "Bearer token is required."). Followed here, once,
+    // on the same host and always over https, with the same headers and body.
+    const go = (url) =>
+      fetch(url, {
+        method,
+        redirect: 'manual',
+        headers: {
+          ...cfHeaders(),
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + s.token,
+        },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(timeoutMs || dp.timeoutMs),
+      });
+    const first = /^https?:\/\//.test(urlPath) ? urlPath : dp.baseUrl + urlPath;
+    res = await require('../wa/pyTrace').withStep('api', async () => {
+      const r = await go(first);
+      const loc = [301, 302, 303, 307, 308].includes(r.status) && r.headers.get('location');
+      if (!loc) return r;
+      const to = new URL(loc, first);
+      const from = new URL(first);
+      if (to.host !== from.host) return r;
+      to.protocol = from.protocol;
+      return go(to.toString());
+    });
   } catch (fetchErr) {
     measure(false, /abort|timeout/i.test(String(fetchErr && fetchErr.message)) ? 'timeout' : 'network');
     // Network error during a token refresh window — serve from cache if warm.
@@ -1789,6 +1805,7 @@ module.exports = {
   },
   _punchIdentity: (order) => punchIdentity(order),
   _brake: brake,
+  _api: (...a) => api(...a),
   // THE PORTAL IS BACK: stock checks go again at once (core/portalQueue, on its down -> up; founder, 5 Dec).
   liftBrake: () => {
     if (brake.step >= 0 || brake.fails) brakeAnswer();
@@ -2364,7 +2381,9 @@ module.exports = {
   async requestLossApproval({ dealerId, userId, reason, remarks, lines, as = 'sales', orderPayload = null }) {
     if (isMock()) return { mock: true, request_number: 'MOCK-LOSS-1', status: 'PENDING', as, withPayload: Boolean(orderPayload) };
     const body = { dealer_id: Number(dealerId), ...(userId ? { user_id: Number(userId) } : {}), reason: reason || 'Loss Billing detected', remarks: remarks || '', lines, ...(orderPayload ? { order_payload: orderPayload } : {}) };
-    return api('POST', '/finance/approval-requests', body, false, as || 'sales');
+    // WITH THE SLASH (15 Dec, live: ORD-2633 refused 4 times, "Bearer token is required."). Without it the portal answers
+    // 307 to http://…/approval-requests/ and a redirect to another scheme drops the Authorization header.
+    return api('POST', '/finance/approval-requests/', body, false, as || 'sales');
   },
   // Whose login an order goes on (punchIdentity): { as, userId, actorUserId }.
   async identityFor(order) {

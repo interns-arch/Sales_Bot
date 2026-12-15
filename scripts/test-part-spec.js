@@ -68,8 +68,8 @@ parts.brandsOf = async (nos) => new Map(nos.map((n) => [String(n).toUpperCase().
   check('keepMatching drops a 5w30 for a 5w40 ask, saying why', k4.kept.length === 0 && k4.dropped.length === 2 && /grade/.test(spec.whyNot(k4.dropped[1].wrong)), k4);
 
   const s5 = await spec.read('castrol 5w30 mrp 2810 wala');
-  check('MRP 2810 Castrol: Magnatec fits', spec.check(s5, { ...ROWS[3], brand: 'CASTROL' }).ok);
-  check('MRP 2810 asked, ₹2,720 part: wrong MRP', spec.check(s5, { ...ROWS[0], brand: 'CASTROL' }).wrong.some((w) => w.what === 'mrp'));
+  check('MRP 2810 Castrol: Magnatec fits', spec.check(s5, { ...ROWS[3], brand: 'CASTROL', mrp: 2810 }).ok);
+  check('MRP 2810 asked, ₹2,720 part: wrong MRP', spec.check(s5, { ...ROWS[0], brand: 'CASTROL', mrp: 2720 }).wrong.some((w) => w.what === 'mrp'));
 
   const s6 = await spec.read('cartrend wiper blade 22 number');
   const g6 = await spec.search(s6);

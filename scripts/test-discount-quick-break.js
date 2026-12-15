@@ -209,6 +209,7 @@ const t = (en, hi) => hi || en;
 
   // 15 Dec, GOODWILL MOTORS: "dicsount set krna hai" opened the form, then everything came in one reply.
   console.log('\nEverything in a reply to the open form (GOODWILL MOTORS, 15 Dec)');
+  bot.isOwnTeam = () => true; // the test phone is staff (no .env needed)
   reset();
   out = await call('dicsount set krna hai', { action: 'start' });
   check('form opened: brand or part asked', out.inProgress && /Brand wise ya Part wise/i.test(out.formSays || ''), out);

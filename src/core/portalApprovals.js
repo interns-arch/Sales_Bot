@@ -141,17 +141,30 @@ function discountText(r) {
   );
 }
 
+// An order the bot is waiting on for this loss request (its own approval flow follows it). The order a request was
+// raised for is named in its remarks ("ORD-…") or kept on the order as lossPortal.requestNumber.
+function waitedOn(ref) {
+  return store.orders().some((o) => o && ['lossPortal', 'lossQueued'].includes(o.status) && o.lossPortal && String(o.lossPortal.requestNumber) === String(ref));
+}
+
 // ---- is it the bot's own? ----
 async function botsOwn(ev) {
   const portal = require('../integrations/dealerPortal');
   if (ev.kind === 'loss') {
-    if (/\(WhatsApp bot/i.test(ev.remarks || '')) return true;
     if (store.orders().some((o) => o && o.lossPortal && String(o.lossPortal.requestNumber) === ev.ref)) return true;
-    if (!ev.remarks) {
+    let fromBot = /\(WhatsApp bot/i.test(ev.remarks || '');
+    if (!fromBot && !ev.remarks) {
       const st = await portal.lossApprovalStatus(ev.ref, 'approver').catch(() => null);
-      if (st && st.raw && /\(WhatsApp bot/i.test(String(st.raw.remarks || ''))) return true;
+      fromBot = Boolean(st && st.raw && /\(WhatsApp bot/i.test(String(st.raw.remarks || '')));
     }
-    return false;
+    // RAISED BY THE BOT, BUT NO ORDER OF ITS OWN WAITS ON IT (15 Dec, live: ORD-2633's request was sent again by hand after
+    // the bot had given up on it — the bot "left it to its own approval" and Prateek Sir got no card). Its own approval
+    // flow only follows an order waiting on that request; without one it is a card like any portal request.
+    if (fromBot && !waitedOn(ev.ref)) {
+      store.log('portal-approval', `loss:${ev.ref}: raised by the bot, but no order of its waits on it — a card for Prateek Sir`);
+      return false;
+    }
+    return fromBot;
   }
   const meta = ev.metadata || ((await portal.listDiscountRules().catch(() => [])).find((x) => String(x.rule_id || x.id) === ev.ref) || {}).rule_metadata || null;
   return Boolean(meta && (meta.source || meta.requestId));
@@ -161,7 +174,8 @@ async function botsOwn(ev) {
 function take(bot, ev, { source = 'api' } = {}) {
   const key = ev.kind + ':' + ev.ref;
   const had = seen.get(key);
-  if (had) return { accepted: true, id: had.id || null, already: true };
+  // One once left to the bot's own approval is looked at again while nothing waits on it (15 Dec, ORD-2633).
+  if (had && !(had.id === 'bot' && ev.kind === 'loss' && !waitedOn(ev.ref))) return { accepted: true, id: had.id || null, already: true };
   seen.set(key, { id: null, at: Date.now() });
   store.save();
   setTimeout(() => handle(bot, ev, key, source).catch((e) => store.log('portal-approval', `${key}: failed — ` + String((e && e.message) || e).slice(0, 160))), source === 'api' ? SETTLE_MS : 0).unref?.();

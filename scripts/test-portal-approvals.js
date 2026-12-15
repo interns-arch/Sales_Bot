@@ -93,9 +93,13 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   r = await post('/api/portal/loss-approval', { request_number: 'REQ-1', customer_name: 'Kalra Motors' });
   await wait(30);
   check('same request again: told already, no second card', r.body.results[0].already === true && sent.filter((x) => x.id === 'LOSS-1').length === 1, r);
+  // The bot's own request, with its order waiting on it (15 Dec: one with no order waiting gets a card — test below).
+  const realOrders = store.orders;
+  store.orders = () => [...realOrders(), { id: 'ORD-9', status: 'lossPortal', lossPortal: { requestNumber: 'REQ-BOT' } }];
   r = await post('/api/portal/loss-approval', { request_number: 'REQ-BOT', remarks: 'Loss billing on ORD-9 (WhatsApp bot): …' });
   await wait(50);
   check("the bot's own loss request is not sent again", !sent.some((x) => /REQ-BOT/.test(x.text)), sent.map((x) => x.text.slice(0, 60)));
+  store.orders = realOrders;
 
   // Someone else's OK is not his.
   let reply = await pa.decide(bot, { from: '919000000333', body: 'OK LOSS-1' });
@@ -179,6 +183,14 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   reply = await pa.decide(bot, { from: PRATEEK, body: 'OK ' + stuckId });
   await wait(150);
   check('...still pending after the checks: he is told to send OK again or do it there', pa.get(stuckId).status === 'open' && sent.slice(n3).some((x) => x.to === PRATEEK && /5 minute baad bhi/.test(x.text || '')), { id: stuckId, s: pa.get(stuckId), t: sent.slice(n3).map((x) => (x.text || '').slice(0, 80)) });
+
+  // 15 Dec, live: ORD-2633's request, raised by the bot but sent again by hand after the bot gave up — no order waits on
+  // it, so it is a card for Prateek Sir, not left to an approval flow that is not following it.
+  reqs['REQ-ORPHAN'] = { request_number: 'REQ-ORPHAN', status: 'PENDING', remarks: 'Loss billing on ORD-2633 (WhatsApp bot): …' };
+  await post('/api/portal/loss-approval', { request_number: 'REQ-ORPHAN', remarks: 'Loss billing on ORD-2633 (WhatsApp bot): …' });
+  await wait(80);
+  const orphan = Array.from({ length: 30 }, (_, i) => pa.get('LOSS-' + (i + 1))).find((x) => x && x.ref === 'REQ-ORPHAN');
+  check('a bot request no order waits on: a card is made for it', Boolean(orphan), orphan);
 
   srv.close();
   console.log(failures ? `${failures} FAILED` : 'all passed');

@@ -226,6 +226,24 @@ async function completeLoss(ev) {
   return out;
 }
 
+// THE ORDER IT NAMES FOLLOWS IT AGAIN (founder, 15 Dec: "why bot not update this customer order status as approved";
+// live ORD-2633 stayed "lossFailed" after its request REQ-20261215-A25AB2 was sent again and approved, and order 5457
+// placed). A bot order that had given up on its loss request (lossFailed) is put back on the bot's own loss flow with
+// this request: once decided, that flow finds the order the portal made, marks it placed with its SO, and tells the
+// agent and the approvers as for any loss order.
+function adopt(bot, ev) {
+  const order = orderNamed(ev);
+  if (!order || order.status !== 'lossFailed') return null;
+  const lines = ((order.lossDetail || order.loss || {}).lines || []).map((l) => l.partNo || l.part_no).filter(Boolean);
+  order.status = 'lossPortal';
+  order.approvalKind = 'loss';
+  order.lossPortal = { requestNumber: ev.ref, at: Date.now(), lines, as: 'sales', withPayload: true, adopted: true };
+  store.save();
+  store.log('portal-approval', `loss:${ev.ref}: ${order.id} follows it again (was lossFailed)`);
+  try { require('./lossPortal').start(bot); } catch (_) {}
+  return order;
+}
+
 async function handle(bot, ev, key, source) {
   if (await botsOwn(ev)) {
     seen.set(key, { id: 'bot', at: Date.now() });
@@ -234,6 +252,7 @@ async function handle(bot, ev, key, source) {
     return null;
   }
   if (ev.kind === 'loss') ev = await completeLoss(ev);
+  if (ev.kind === 'loss') adopt(bot, ev);
   const id = nextId(ev.kind === 'loss' ? 'LOSS' : 'DISC');
   const r = { id, ...ev, status: 'queued', queued: true, source, at: Date.now() };
   items.set(id, r);
@@ -496,6 +515,7 @@ async function tellRaiser(bot, r, yes, why, name, deciderPhone) {
   // placed; Nirmal, who punched it, heard nothing — the request went in on the shared sales login, with no mobile).
   // The agent of the order it names is told.
   const order = !r.byMobile && r.kind === 'loss' ? orderNamed(r) : null;
+  if (order && order.lossPortal && String(order.lossPortal.requestNumber) === String(r.ref)) return; // its loss flow tells the agent
   const agent = order ? agentOf(order) : null;
   if (order && agent && ten(deciderPhone) !== agent) {
     const text = yes

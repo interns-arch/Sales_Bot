@@ -188,7 +188,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // it, so it is a card for Prateek Sir, not left to an approval flow that is not following it.
   reqs['REQ-ORPHAN'] = { request_number: 'REQ-ORPHAN', request_id: 'REQ-ORPHAN', status: 'PENDING', remarks: 'Loss billing on ORD-2633 (WhatsApp bot): …', dealer_name: 'Hare Krishna Hardware', sales_agent_name: 'Nirmal', order_lines: [{ part_no: 'M31-24X25-48-288', part_name: 'Masking Tape', qty: 576, mrp: 46, invoice_unit_price_incl_gst: 24.3, sale_price_ex_tax: 20.59, tax_percent: 18, purchase_price: 21.77, margin_percent: -5.4, minimum_allowed_unit_price: 25.7 }] };
   const realOrders2 = store.orders;
-  store.orders = () => [...realOrders2(), { id: 'ORD-2633', status: 'lossFailed', chatId: '919000000555@cloud', punchedBy: '919000000555', portalCustomer: { name: 'Hare Krishna Hardware' } }];
+  const ord2633 = { id: 'ORD-2633', status: 'lossFailed', chatId: '919000000555@cloud', punchedBy: '919000000555', portalCustomer: { name: 'Hare Krishna Hardware' }, lossDetail: { lines: [{ partNo: 'M31-24X25-48-288' }] } };
+  const ord2700 = { id: 'ORD-2700', status: 'confirmed', chatId: '919000000556@cloud', punchedBy: '919000000556', portalCustomer: { name: 'Other Motors' } };
+  let lossStarts = 0;
+  require('../src/core/lossPortal').start = () => { lossStarts++; };
+  store.orders = () => [...realOrders2(), ord2633, ord2700];
   await post('/api/portal/loss-approval', { request_number: 'REQ-ORPHAN', remarks: 'Loss billing on ORD-2633 (WhatsApp bot): …' });
   await wait(80);
   const orphan = Array.from({ length: 30 }, (_, i) => pa.get('LOSS-' + (i + 1))).find((x) => x && x.ref === 'REQ-ORPHAN');
@@ -201,7 +205,19 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const n9 = sent.length;
   await pa.decide(bot, { from: PRATEEK, body: 'OK ' + orphan.id });
   await wait(50);
-  check('his OK: the agent who punched ORD-2633 is told (no mobile came from the portal)', sent.slice(n9).some((x) => x.to === '919000000555' && /ORD-2633/.test(x.text) && /approve/.test(x.text)), sent.slice(n9));
+  check('a failed bot order it names follows the request again (its loss flow marks it placed and tells the agent)', ord2633.status === 'lossPortal' && ord2633.lossPortal.requestNumber === 'REQ-ORPHAN' && ord2633.lossPortal.lines[0] === 'M31-24X25-48-288' && lossStarts > 0, ord2633);
+  check('...and the card path does not tell its agent a second time', !sent.slice(n9).some((x) => x.to === '919000000555'), sent.slice(n9));
+  // An order that did not give up (here: already placed) is not taken over; its agent is told by the card path.
+  reqs['REQ-OTHER'] = { request_number: 'REQ-OTHER', request_id: 'REQ-OTHER', status: 'PENDING', remarks: 'Loss billing on ORD-2700 (WhatsApp bot): …', dealer_name: 'Other Motors', order_lines: [] };
+  await post('/api/portal/loss-approval', { request_number: 'REQ-OTHER', remarks: 'Loss billing on ORD-2700 (WhatsApp bot): …' });
+  await wait(80);
+  const other = Array.from({ length: 40 }, (_, i) => pa.get('LOSS-' + (i + 1))).find((x) => x && x.ref === 'REQ-OTHER');
+  for (let i = 1; i <= 40; i++) { const x = pa.get('LOSS-' + i) || pa.get('DISC-' + i); if (x && x !== other && x.status === 'open') x.status = 'closed'; }
+  if (other) other.status = 'open';
+  const n10 = sent.length;
+  if (other) await pa.decide(bot, { from: PRATEEK, body: 'OK ' + other.id });
+  await wait(50);
+  check('a request naming an order that did not give up: order left as it is, its agent told', ord2700.status === 'confirmed' && sent.slice(n10).some((x) => x.to === '919000000556' && /ORD-2700/.test(x.text)), { st: ord2700.status, other: other && other.id, sent: sent.slice(n10) });
   store.orders = realOrders2;
 
   srv.close();

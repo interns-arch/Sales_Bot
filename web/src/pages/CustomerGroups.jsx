@@ -469,10 +469,10 @@ function Groups({ req }) {
                     </div>
                     {/* ADD AND REMOVE (founder, 3 Dec): the Super Admin only. Tried in every group, as the bot always did —
                         WhatsApp says yes or no (a group can let any member add; removing needs admin), and its answer shows here. */}
-                    {!sup ? (
-                      <div className="mb-2 rounded-md border bg-muted/40 px-3 py-2 text-[12.5px] text-muted-foreground">Adding or removing people is for the <b className="text-foreground">Super Admin</b> — use Super Admin sign-in on the dashboard.</div>
-                    ) : (
+                    {/* Adding: every admin (founder, 15 Dec: "make admin also able to add number in any group"). Removing stays Super Admin. */}
+                    {(
                       <>
+                        {!sup ? <div className="mb-2 text-[11.5px] text-muted-foreground">Removing people is for the Super Admin.</div> : null}
                         {!g.botAdmin ? <div className="mb-2 text-[11.5px] text-muted-foreground">The bot's number is not an admin here: adding works if the group lets members add people; removing needs admin.</div> : null}
                         <div className="mb-2 flex items-center gap-1.5">
                           <Input className="h-8 w-44 text-xs" placeholder="Mobile to add" value={phone} onChange={(e) => setPhone(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && phone && addOne()} />

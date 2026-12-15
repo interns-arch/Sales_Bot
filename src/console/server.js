@@ -498,8 +498,9 @@ function mountDashboard(app, bots = {}) {
       res.status(502).json({ error: 'The group could not be read: ' + String(e.message || e).slice(0, 120) });
     }
   });
-  app.post('/api/customer-groups/:id/members', guard, requireSuper, express.json({ limit: '4kb' }), async (req, res) => {
-    const out = await gm().add(req.params.id, (req.body || {}).phone, { by: 'dashboard' });
+  // Any signed-in admin adds (founder, 15 Dec: "make admin also able to add number in any group"); removing stays Super Admin.
+  app.post('/api/customer-groups/:id/members', guard, express.json({ limit: '4kb' }), async (req, res) => {
+    const out = await gm().add(req.params.id, (req.body || {}).phone, { by: isSuper(req) ? 'dashboard' : 'dashboard (admin)' });
     if (out.error) return res.status(400).json(out);
     res.json(await gm().members(req.params.id).catch(() => out));
   });

@@ -199,6 +199,14 @@ function saysTheSameThing(asked, remembered) {
   return true;
 }
 
+// The pack volume a phrase names, in ml ("3.5 ltr", "3,5L", "3500ml", "50 litre"), or 0. A bare number is not one.
+function volumeMl(text) {
+  const m = String(text || '').toLowerCase().match(/(?<![a-z0-9.,])(\d+(?:[.,]\d+)?)\s*(ml|l|lt|ltr|ltrs|litre|litres|liter|liters)\b/);
+  if (!m) return 0;
+  const n = Number(m[1].replace(',', '.'));
+  return Math.round(m[2] === 'ml' ? n : n * 1000);
+}
+
 // RECALL ONE.
 //
 // -> { partNo, name, phrase, similarity, exact } when we are sure
@@ -285,6 +293,14 @@ async function recall(asked, opts = {}) {
     const numbers = (s) => new Set((String(s).match(/\d{1,4}/g) || []).map((n) => String(Number(n))));
     const mine = numbers(key);
     const theirs = numbers(best.phrase);
+    // A VOLUME TOO (15 Dec, live: "Cartrends 5w30 3.5 ltr" recalled as the 50-litre drum CT5W30SS50L — both carry the
+    // 5 and 30 of "5w30", so the numbers above agreed). Two different volumes are two different packs.
+    const va = volumeMl(words);
+    const vb = volumeMl(best.phrase);
+    if (va && vb && va !== vb) {
+      store.log('parts', `"${key.slice(0, 40)}" is ${va} ml, "${String(best.phrase).slice(0, 40)}" is ${vb} ml — asking a person`);
+      return { partNo: null, similarity: sim, candidates: cand(), contradicts: true, why: 'the pack size asked for is not the one we were taught' };
+    }
     if (mine.size && theirs.size && ![...mine].some((n) => theirs.has(n))) {
       store.log('parts', `"${key.slice(0, 40)}" and "${String(best.phrase).slice(0, 40)}" name different sizes — asking a person`);
       return { partNo: null, similarity: sim, candidates: cand(), contradicts: true, why: 'the size asked for is not the one we were taught' };
@@ -439,4 +455,4 @@ async function list(limit = 100) {
   return (r && r.rows) || [];
 }
 
-module.exports = { enabled, remember, recall, forget, health, seedFromLearnedAliases, embedPending, stats, list, normPhrase, worthRemembering, saysTheSameThing };
+module.exports = { enabled, remember, recall, forget, health, seedFromLearnedAliases, embedPending, stats, list, normPhrase, worthRemembering, saysTheSameThing, volumeMl };

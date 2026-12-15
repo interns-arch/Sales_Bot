@@ -1437,6 +1437,12 @@ const discountSetupTool = tool(
     // price is taken as one message — the card at once, as "quick".
     const EARLY = ['type', 'target', 'price', 'valueMode', 'saleRate', 'value'];
     const priced = (x) => x && (Number(x.percent) > 0 || Number(x.salePrice) > 0);
+    // Only the price (and maybe how long) in the reply, the part or brand already on the form ("13000 rs 30 din" to
+    // "% ya ₹?"): that part or brand.
+    if (action === 'answer' && open && !open.bulk && EARLY.includes(open.step) && !target && !(rules && rules.length) && priced({ percent, salePrice }) && open.draft && open.draft.target) {
+      target = open.draft.target;
+      kind = kind || open.draft.kind;
+    }
     if (action === 'answer' && open && !open.bulk && EARLY.includes(open.step) && ((target && priced({ percent, salePrice })) || (rules && rules.length && rules.every(priced)))) {
       store.log('staff-tools', `${chatId}: discount_setup answer at "${open.step}" carries ${rules && rules.length ? rules.length + ' rules' : target} with a price — taken as quick`);
       action = 'quick';

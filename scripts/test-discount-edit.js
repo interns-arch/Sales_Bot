@@ -218,6 +218,116 @@ const t = (en, hi) => hi || en;
   check('a voice note at the open card is heard and goes to the assistant (which can edit)', toAgent.length === 1 && /Maruti kar do/.test(toAgent[0]), toAgent);
   check('...and is not read as an empty answer ("Haan ya Nahi?")', st() && st().step === 'confirm');
 
+  // EVERY WAY A STAFF MEMBER GIVES THE RULE AFTER "discount set karna hai" (founder, 15 Dec: "still discount rule is
+  // not making fix this in all senerio"; live, GOODWILL MOTORS twice and Hare Krishna Hardware 14 Dec). Typed replies
+  // through the real handleMessage; the assistant is a stand-in that calls discount_setup as the prompt tells it.
+  console.log('\nEverything after "discount set karna hai", typed, through the message handler');
+  {
+    const tools = require('../src/agent/tools/staffOrders');
+    const dsTool = tools.TOOLS.find((x) => x.name === 'discount_setup');
+    const realActive = salesOrder.activeCustomer;
+    salesOrder.activeCustomer = () => ({ buyerId: 8366, name: 'Customer Testing' });
+    tools._found.set(chatId, { rows: [row], chosen: row, at: Date.now() });
+    const bot2 = new CustomerBot();
+    const sent = [];
+    bot2.transport = { sendToChat: async (c, x) => (sent.push(String(x)), 'x'), sendText: async (c, x) => (sent.push(String(x)), 'x') };
+    bot2.mrpOf = bot.mrpOf;
+    bot2.discountToApprover = bot.discountToApprover;
+    bot2.discountSentText = bot.discountSentText;
+    staffAgent.takes = (b, m) => !m.hasMedia && ['text', 'chat'].includes(String(m.mediaType));
+    let plan = () => null;
+    let agentDown = false;
+    const toAgent2 = [];
+    let out = null;
+    bot2.askStaffAgent = async (m) => {
+      toAgent2.push(m.body);
+      if (agentDown) return null;
+      const args = plan(m.body) || { action: 'answer', answer: m.body };
+      out = JSON.parse(await dsTool.invoke(args, { configurable: { bot: bot2, chatId, phone: '917355374975', message: { id: m.id, body: m.body } } }));
+      return true;
+    };
+    let k = 0;
+    const typed = (body) => bot2.handleMessage({ from: '917355374975', chatId, isGroup: false, id: 'g' + ++k, body, hasMedia: false, mediaType: 'text', buttonId: null, sentAt: Date.now() });
+    const open = async () => {
+      discountSetup.cancel(chatId);
+      approvals.length = 0;
+      toAgent2.length = 0;
+      out = JSON.parse(await dsTool.invoke({ action: 'start' }, { configurable: { bot: bot2, chatId, phone: '917355374975', message: { id: 'g' + ++k, body: 'discount set karna hai' } } }));
+      return out;
+    };
+
+    out = await open();
+    check('form opened at "Brand wise ya Part wise?"', st() && st().step === 'type' && /Brand wise ya Part wise/i.test(out.formSays || ''), out);
+    plan = () => ({ action: 'answer', answer: 'x', kind: 'part', target: '16510M68K10', salePrice: 120, duration: '30 days' });
+    await typed('*16510M68K10* es item ko 120 main sale krna hia 30 days ke liye');
+    check('A. part + ₹ + 30 days -> to the assistant, then the card at once (no "% ya ₹?", no rate)', toAgent2.length === 1 && st() && st().step === 'confirm' && st().draft.days === 30 && /30 days/.test(out.formSays || '') && !/Sale rate kitna|Percentage/.test(out.formSays || ''), { step: st() && st().step, out });
+
+    await open();
+    plan = () => ({ action: 'answer', answer: 'x', kind: 'part', target: '16510M68K10', percent: 10, duration: '30din' });
+    await typed('16510M68K10     10%    30din');
+    check('B. part + % + "30din" (Hare Krishna, 14 Dec) -> the card, 30 days', st() && st().step === 'confirm' && st().draft.value === 10 && st().draft.days === 30, { step: st() && st().step, out });
+
+    await open();
+    plan = () => ({ action: 'answer', answer: 'x', kind: 'brand', target: 'maruti', percent: 10 });
+    await typed('maruti 10%');
+    check('C. brand + %, no time -> straight to how long', st() && st().step === 'duration' && st().draft.target === 'MARUTI', { step: st() && st().step, out });
+    plan = () => null;
+    await typed('3 mahine');
+    check('...then "3 mahine" -> the card, 90 days', st() && st().step === 'confirm' && st().draft.days === 90, { step: st() && st().step, out });
+
+    await open();
+    plan = () => ({ action: 'quick', rules: [{ kind: 'brand', target: 'maruti', percent: 10 }, { kind: 'brand', target: 'hyundai', percent: 8 }], duration: '30 din' });
+    await typed('maruti 10%, hyundai 8% 30 din');
+    check('D. two brands in the reply -> one card for both', st() && st().bulk && st().bulk.ok.length === 2, { step: st() && st().step, out });
+
+    await open();
+    plan = () => null; // the assistant passes a bare answer on as it is
+    await typed('part wise');
+    check('E. just "part wise" -> the form goes on: which part', st() && st().step === 'target', { step: st() && st().step, out });
+    plan = () => ({ action: 'answer', answer: 'x', kind: 'part', target: '16510M68K10', salePrice: 120, duration: '30 din' });
+    await typed('16510M68K10 120 rs 30 din');
+    check('...then part + ₹ + time at "which part?" -> the card', st() && st().step === 'confirm' && st().draft.days === 30, { step: st() && st().step, out });
+
+    await open();
+    plan = () => null;
+    await typed('part wise');
+    await typed('16510M68K10');
+    check('F. part given alone -> "% ya ₹?"', st() && ['valueMode', 'price', 'value'].includes(st().step), { step: st() && st().step });
+    plan = () => ({ action: 'answer', answer: 'x', salePrice: 120, duration: '30 din' });
+    await typed('120 rs 30 din');
+    check('...then "120 rs 30 din" -> the card, with the form\'s part', st() && st().step === 'confirm' && st().draft.target === '16510M68K10' && st().draft.days === 30, { step: st() && st().step, out });
+    plan = () => null;
+    sent.length = 0;
+    await typed('haan');
+    check('...his "haan" at the card goes to the form (not the assistant) and sends it', approvals.length === 1 && (!st() || st().step === 'more'), { approvals: approvals.length, st: st() });
+
+    await open();
+    agentDown = true;
+    await typed('part wise');
+    check('G. assistant not available -> the form reads it as before', toAgent2.length >= 1 && st() && st().step === 'target', { step: st() && st().step, toAgent2 });
+    agentDown = false;
+
+    await open();
+    const realTakes = staffAgent.takes;
+    staffAgent.takes = () => false;
+    await typed('part wise');
+    check('H. a chat the assistant does not take -> the form directly, assistant never asked', toAgent2.length === 0 && st() && st().step === 'target');
+    staffAgent.takes = realTakes;
+
+    await open();
+    process.env.DISCOUNT_REPLY_TO_AGENT = 'off';
+    staffAgent.takes = (b, m) => !m.hasMedia;
+    const logs = [];
+    const realLog = store.log;
+    store.log = (tag, x) => (logs.push(String(x)), realLog(tag, x));
+    await typed('*16510M68K10* es item ko 120 main sale krna hia 30 days ke liye');
+    store.log = realLog;
+    check('I. DISCOUNT_REPLY_TO_AGENT=off -> the form reads it first, as before the fix (part only, then % ya ₹?)', !logs.some((x) => /discount reply at/.test(x)) && st() && st().step !== 'confirm' && st().draft.target === '16510M68K10', { step: st() && st().step });
+    delete process.env.DISCOUNT_REPLY_TO_AGENT;
+    discountSetup.cancel(chatId);
+    salesOrder.activeCustomer = realActive;
+  }
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

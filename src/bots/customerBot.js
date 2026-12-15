@@ -1629,6 +1629,18 @@ Order place karun?`);
     const isVoice = m.hasMedia && ['ptt', 'audio'].includes(String(m.mediaType));
     if (discountSetup.pending(m.chatId) && !isVoice) {
       const said = String(m.body || '').trim();
+      // A STAFF REPLY TO A NEW RULE'S EARLY QUESTIONS goes to the staff assistant first, as a voice note does below
+      // (founder, 15 Dec, GOODWILL MOTORS, twice: "CT5W30SS50L es item ko 13000 main sale krna hia 30 days ke liye" to
+      // "Brand wise ya Part wise?" was read here for the part alone — then "% or ₹?" and the rate asked again). The
+      // assistant reads all of it: part/brand + % or ₹ (+ how long) is the card at once (discount_setup quick); a bare
+      // answer goes back to the form as typed. No assistant for this chat, or it gives nothing: the form, as before.
+      const st0 = discountSetup.get(m.chatId);
+      const EARLY = ['type', 'target', 'price', 'valueMode', 'saleRate', 'value'];
+      if (!viaAgent && !m._viaTool && !m.buttonId && said && st0 && !st0.bulk && EARLY.includes(st0.step) && process.env.DISCOUNT_REPLY_TO_AGENT !== 'off' && staffAgent.takes(this, m)) {
+        store.log(this.key, `${m.chatId}: discount reply at "${st0.step}" to the staff assistant: "${said.slice(0, 60)}"`);
+        const done = await this.askStaffAgent(m);
+        if (done !== null) return done;
+      }
       const done = await this.answerDiscount(m, said, reply, t);
       if (done) return done;
     }

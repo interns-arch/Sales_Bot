@@ -3673,3 +3673,6 @@ function advanceBody(adv, terms = {}) {
   if (adv.actorUserId) body.actor_user_id = Number(adv.actorUserId);
   return body;
 }
+
+// PARTS ALWAYS SHOWN OUT OF STOCK (core/forcedOutOfStock; founder, 16 Dec): analyze, commercialAnalyze and searchByName.
+require('../core/forcedOutOfStock').wrap(module.exports);

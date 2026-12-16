@@ -62,6 +62,11 @@ const t = (en, hi) => hi || en;
   st = discountSetup.get(chatId);
   check('"15 din" at "Brand wise ya Part wise?": kept as 15 days, the same question again', st && st.step === 'type' && st.draft.earlyDuration && st.draft.earlyDuration.days === 15 && /Time noted: 15 days[\s\S]*Brand wise ya Part wise/.test(asked[asked.length - 1]), { st: st && st.draft, last: asked.slice(-1) });
 
+  // The agent reading it, spoken to by name: the name goes, never "Accounts Team" (live 15 Dec, Himanshu).
+  const w = require('../src/agent/staff')._withoutReaderName;
+  check('"Theik hai Himanshu ji." to Himanshu: "Theik hai." (no department name)', w('Theik hai Himanshu ji. Kuch aur add karna hai?', 'Himanshu Sharma') === 'Theik hai. Kuch aur add karna hai?', w('Theik hai Himanshu ji. Kuch aur add karna hai?', 'Himanshu Sharma'));
+  check('...another person named stays for teamNames ("Ronak ji ka order")', w('Ronak ji ka order hai.', 'Himanshu') === 'Ronak ji ka order hai.');
+
   // The line break the model writes out as "\n" (agent/staff reply).
   const src = fs.readFileSync(path.join(__dirname, '../src/agent/staff.js'), 'utf8');
   const line = src.split('\n').find((l) => /reply\.replace\(\/\\\\r\\\\n\|\\\\n\/g/.test(l));

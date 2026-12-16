@@ -636,6 +636,13 @@ async function handle(bot, m) {
   return out;
 }
 
+function withoutReaderName(text, name) {
+  const first = String(name || '').trim().split(/\s+/)[0];
+  if (!first || first.length < 3 || !/^[a-z]+$/i.test(first)) return text;
+  const re = new RegExp(`[ \\t]*\\b${first}(?:\\s+[A-Za-z]+)?\\s+(?:ji|sir|bhai|jee)\\b`, 'gi');
+  return text.replace(re, '').replace(/^\s*[,!]\s*/gm, '').replace(/\s+([.,!?])/g, '$1').replace(/([.!?])\1+/g, '$1').replace(/^([a-z])/, (x) => x.toUpperCase());
+}
+
 async function handleTurn(bot, m) {
   const c = {
     thread_id: threadOf(m.chatId),
@@ -765,6 +772,9 @@ async function handleTurn(bot, m) {
   }
   // OUR PEOPLE'S NAMES, NOT EVEN TO OUR OWN PEOPLE (founder, 7 Nov: "bot never take any team memebr name"; the same
   // rule as a customer's, core/teamNames): "Prateek Sir se confirm" reads "Management se confirm".
+  // THE ONE READING IT, SPOKEN TO BY NAME (live 15 Dec, Himanshu: "Theik hai Himanshu ji." went out as "Theik hai
+  // Accounts Team."): the name goes, never a department in its place.
+  if (reply) reply = withoutReaderName(reply, who && who.name);
   if (reply) reply = require('../core/teamNames').toDepartments(reply);
   // THE AI REPLY CHECK ON EVERY STAFF REPLY (founder, 9 Oct: "AI checks
   // replies"; 13 Oct: "agent only reply 100% confirm reply, never say false
@@ -985,4 +995,5 @@ function inventedFigure(reply, deskSaid, asked) {
   return null;
 }
 
-module.exports = { _withoutInvented: withoutInvented, _inventedFigure: inventedFigure, _owedCarts: owedCarts, _sendOwedCart: sendOwedCart, _afterStoppedTurn: afterStoppedTurn, enabled, takes, handle, fresh, threadOf, followUp, shownByTools, _askPrateek: askPrateek, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _claimsSentToPurchase: claimsSentToPurchase, _deskOpenedAnAccount: deskOpenedAnAccount, _sinceLastTurn: sinceLastTurn, _noteTurn: noteTurn };
+module.exports = {
+  _withoutReaderName: withoutReaderName, _withoutInvented: withoutInvented, _inventedFigure: inventedFigure, _owedCarts: owedCarts, _sendOwedCart: sendOwedCart, _afterStoppedTurn: afterStoppedTurn, enabled, takes, handle, fresh, threadOf, followUp, shownByTools, _askPrateek: askPrateek, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _claimsSentToPurchase: claimsSentToPurchase, _deskOpenedAnAccount: deskOpenedAnAccount, _sinceLastTurn: sinceLastTurn, _noteTurn: noteTurn };

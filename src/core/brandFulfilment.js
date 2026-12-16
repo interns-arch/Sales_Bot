@@ -14,6 +14,7 @@ const config = require('../config');
 const store = require('../store');
 const { table, heading, toBuffer } = require('./pdf');
 
+const displayNo = (p) => clean(p, 40).toUpperCase();
 const keyOf = (p) => String(p || '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
 const clean = (s, n = 60) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, n);
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
@@ -69,10 +70,22 @@ async function build(now = new Date(), deps = {}) {
   const d = dayOf(now);
   const all = (deps.rows || (store.load() || {}).inquiries || []).filter((r) => inDay(r.at, d));
   const usable = all.filter((r) => r.partNo && ['available', 'partial', 'na'].includes(r.outcome));
-  // One customer, one part, one day: the last answer counts.
+  // WHO ASKED (founder, 16 Dec: "with part no. and each part no. enq by which customer"): the customer's account or
+  // group name; an agent asking for a customer, that customer with the agent; else the number.
+  const nm = deps.namer || require('./dayReport')._namer();
+  const whoOf = (r) => {
+    const c = nm.customer(r.customer, r.chatId);
+    if (c) return c;
+    const s = nm.staff(r.customer);
+    if (s) return r.forCustomer ? `${r.forCustomer} (via ${s})` : `${s} (agent)`;
+    return r.customer ? '+' + r.customer : 'Unknown';
+  };
+  // One customer, one part, one day: the last answer counts. Two agents asking for the same customer are that one customer
+  // (live 16 Dec: Priyanka Motors listed twice, via Ronak and via Amit Kumar).
+  const custKey = (r) => (r.forCustomer && nm.staff(r.customer) ? 'for:' + String(r.forCustomer).toUpperCase() : r.customer || r.chatId || '?');
   const once = new Map();
   for (const r of usable.slice().sort((a, b) => String(a.at).localeCompare(String(b.at)))) {
-    once.set((r.customer || r.chatId || '?') + '|' + keyOf(r.partNo), r);
+    once.set(custKey(r) + '|' + keyOf(r.partNo), r);
   }
   const rows = [...once.values()];
   const keys = [...new Set(rows.map((r) => keyOf(r.partNo)))];
@@ -90,18 +103,17 @@ async function build(now = new Date(), deps = {}) {
     if (r.outcome === 'available') b.inStock++;
     else if (r.outcome === 'partial') b.partStock++;
     else b.outOfStock++;
-    if (r.outcome !== 'available') {
-      const p = b.parts.get(k) || { part: r.partNo, name: '', customers: 0, qty: 0, partStock: 0 };
-      p.customers++;
-      p.qty += Number(r.qty) || 1;
-      if (r.outcome === 'partial') p.partStock++;
-      if (r.partName) p.name = shortName(r.partName);
-      b.parts.set(k, p);
-    }
+    const p = b.parts.get(k) || { part: displayNo(r.partNo), name: '', customers: 0, qty: 0, out: 0, asks: [] };
+    p.customers++;
+    p.qty += Number(r.qty) || 1;
+    if (r.outcome !== 'available') p.out++;
+    if (r.partName) p.name = shortName(r.partName);
+    p.asks.push({ who: whoOf(r), qty: Number(r.qty) || 1, outcome: r.outcome });
+    b.parts.set(k, p);
     byBrand.set(brand, b);
   }
   const brands = [...byBrand.values()]
-    .map((b) => ({ ...b, pct: pct(b.inStock, b.enquiries), parts: [...b.parts.values()].sort((x, y) => y.customers - x.customers || y.qty - x.qty) }))
+    .map((b) => ({ ...b, pct: pct(b.inStock, b.enquiries), parts: [...b.parts.values()].sort((x, y) => (y.out > 0) - (x.out > 0) || y.customers - x.customers || y.qty - x.qty) }))
     .sort((a, b) => (a.brand === 'OTHER') - (b.brand === 'OTHER') || b.enquiries - a.enquiries || a.brand.localeCompare(b.brand));
   const total = brands.reduce((t, b) => ({ enquiries: t.enquiries + b.enquiries, inStock: t.inStock + b.inStock, partStock: t.partStock + b.partStock, outOfStock: t.outOfStock + b.outOfStock }), { enquiries: 0, inStock: 0, partStock: 0, outOfStock: 0 });
   total.pct = pct(total.inStock, total.enquiries);
@@ -140,27 +152,27 @@ async function pdf(r) {
     .text(`Fulfilment % = in stock ÷ enquiries. Part stock = some, not all, of the quantity asked. One customer asking the same part again today counts once (${r.repeats} repeat(s) left out). ${r.notIdentified} enquiry(ies) not matched to a known part are not counted.`)
     .fillColor('#000');
 
-  const short = r.brands.filter((b) => b.parts.length);
-  if (short.length) {
-    doc.addPage();
-    heading(doc, 'NOT FULFILLED — BY BRAND', `${day} · parts out of stock or short`);
-    for (const b of short) {
-      doc.moveDown(0.3);
-      doc.font('Helvetica-Bold').fontSize(10).text(`${b.brand === 'OTHER' ? 'Other / brand not known' : b.brand} — ${b.outOfStock} out of stock, ${b.partStock} part stock`);
-      table(
-        doc,
-        [
-          { label: 'Part', width: 110 },
-          { label: 'Name', width: 270 },
-          { label: 'Customers', width: 60, align: 'right' },
-          { label: 'Qty asked', width: 55, align: 'right' },
-          { label: 'Stock', width: 40 },
-        ],
-        b.parts.slice(0, 15).map((p) => [p.part, p.name, p.customers, p.qty, p.partStock === p.customers ? 'part' : p.partStock ? 'mixed' : 'none']),
-        { fontSize: 8 },
-      );
-      if (b.parts.length > 15) doc.font('Helvetica').fontSize(8).text(`… and ${b.parts.length - 15} more part(s).`);
-    }
+  // PART-WISE, WHO ASKED: every part number, each customer who asked it, how many, and what we had. Not fulfilled first.
+  doc.addPage();
+  heading(doc, 'PART-WISE ENQUIRIES — WHO ASKED', `${day} · every part number asked, by brand · not fulfilled first`);
+  const stockWord = { available: 'In stock', partial: 'Part stock', na: 'Out of stock' };
+  for (const b of r.brands) {
+    doc.moveDown(0.3);
+    doc.font('Helvetica-Bold').fontSize(10).text(`${b.brand === 'OTHER' ? 'Other / brand not known' : b.brand} — ${b.parts.length} part(s), ${b.enquiries} enquiries · ${b.inStock} in stock, ${b.partStock} part stock, ${b.outOfStock} out of stock`);
+    const lines = [];
+    for (const p of b.parts) p.asks.forEach((a, i) => lines.push([i ? '' : p.part, i ? '' : p.name, clean(a.who, 60), a.qty, stockWord[a.outcome] || a.outcome]));
+    table(
+      doc,
+      [
+        { label: 'Part no.', width: 100 },
+        { label: 'Name', width: 190 },
+        { label: 'Customer', width: 145 },
+        { label: 'Qty', width: 35, align: 'right' },
+        { label: 'Stock', width: 65 },
+      ],
+      lines,
+      { fontSize: 8 },
+    );
   }
   return toBuffer(doc);
 }

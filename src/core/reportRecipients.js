@@ -17,6 +17,8 @@ const norm = (p) => (ten(p).length === 10 ? '91' + ten(p) : '');
 const REPORTS = {
   daySales: { name: 'Daily sales report (PDF)', days: 'Every day', weekday: null, baseTime: () => config.dayReportTime, base: () => config.dayReportTo || {} },
   weeklyDemand: { name: 'Weekly parts in demand, out of stock (PDF)', days: 'Mondays', weekday: 1, baseTime: () => config.weeklyDemandTime, base: () => config.dayReportTo || {} },
+  // Brand-wise enquiry vs fulfilment (core/brandFulfilment; founder, 16 Dec): every day, with the day report.
+  brandFulfilment: { name: 'Daily brand-wise enquiry vs fulfilment (PDF)', days: 'Every day', weekday: null, baseTime: () => config.dayReportTime, base: () => config.dayReportTo || {} },
   // The month's part trend, for minimum stock (core/monthTrend; founder, 7 Dec): the last day of each month.
   monthlyTrend: { name: 'Monthly part trend — enquiries, orders, min stock (PDF)', days: 'Last day of the month', weekday: null, monthEnd: true, baseTime: () => config.monthlyTrendTime, base: () => config.dayReportTo || {} },
 };

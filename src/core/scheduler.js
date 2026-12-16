@@ -90,7 +90,7 @@ function start({ bots, admin }) {
   // 9 pm: the day in one PDF to Prateek Sir and Arun Sir (core/dayReport); Monday 9 am: parts in demand, out of stock.
   // The times are set on the dashboard (core/reportRecipients) and read every half minute, so a change needs no restart.
   if (bots && bots.customer) {
-    const jobs = { daySales: () => require('./dayReport').send(bots.customer), weeklyDemand: () => require('./dayReport').sendWeekly(bots.customer), monthlyTrend: () => require('./monthTrend').send(bots.customer) };
+    const jobs = { daySales: () => require('./dayReport').send(bots.customer), weeklyDemand: () => require('./dayReport').sendWeekly(bots.customer), monthlyTrend: () => require('./monthTrend').send(bots.customer), brandFulfilment: () => require('./brandFulfilment').send(bots.customer) };
     const tick = () => {
       let keys = [];
       try {
@@ -100,7 +100,7 @@ function start({ bots, admin }) {
       }
       for (const d of keys) {
         if (!jobs[d.key]) continue;
-        const name = d.key === 'daySales' ? 'daily sales report' : d.key === 'monthlyTrend' ? 'monthly part trend' : 'weekly parts in demand';
+        const name = d.key === 'brandFulfilment' ? 'brand fulfilment report' : d.key === 'daySales' ? 'daily sales report' : d.key === 'monthlyTrend' ? 'monthly part trend' : 'weekly parts in demand';
         const t0 = Date.now();
         store.log('report', `${name} ${d.ymd}: started${d.late > 1 ? ` (${d.late} min after its time — caught up after a restart)` : ''}`);
         run(jobs[d.key], name).then(() => {

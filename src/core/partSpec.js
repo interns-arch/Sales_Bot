@@ -39,7 +39,7 @@ async function defaultModel(system, user) {
 
 const SYSTEM = [
   'You read ONE auto-parts item a dealer or our sales agent wrote (Hinglish, shorthand, typos) and return it as JSON fields.',
-  'Return ONLY JSON: {"item": string, "brand": string|null, "grade": string[], "variant": string[], "size": string|null, "qty": number|null, "unit": string|null, "mrp": number|null, "car": string|null, "query": string}.',
+  'Return ONLY JSON: {"item": string, "brand": string|null, "grade": string[], "variant": string[], "size": string|null, "qty": number|null, "unit": string|null, "mrp": number|null, "car": string|null, "model": string|null, "query": string}.',
   '- item: the product in plain English ("engine oil", "wiper blade", "horn", "brake pad").',
   '- brand: only a brand they WROTE ("Cartrend" / "CT" -> "Cartrends", "Castrol", "Motul", "Idemitsu", "Bosch"). A car maker is NOT a brand of the part unless they say genuine/OEM. A product line names its maker: Perfomax / Ecomile -> Motul, Magnatec / GTX / Edge -> Castrol, Ecstar -> Servo, Synthglide -> Veedol, Helix -> Shell. Never guess one otherwise.',
   '- grade: codes that pick one product of the item: viscosity ("5w30", "10w40", "0w20"), bulb codes ("H4", "H7"), battery size ("DIN74"). Lowercase, no spaces.',
@@ -48,7 +48,11 @@ const SYSTEM = [
   '- qty and unit: how many and of what ("1 Cs" -> 1, "case"; "2 drum" -> 2, "drum"; "5 pcs" -> 5, "pc"; "1 box" / "1 peti" -> 1, "box"). A size is not a quantity.',
   '- mrp: only a figure they call MRP ("mrp 2810 wala" -> 2810, "2810 MRP" -> 2810). A rate they want ("@13000", "rate 900") is NOT an MRP: null.',
   '- car: the car model if they named one, else null.',
-  '- query: 2-5 words to search a parts catalogue whose names read like "Car Engine Oil | Cartrends | 5w30 Semi Synthetic | 3500ml": the item and the grade, plus the brand ("engine oil 5w30 cartrends"). No quantity, no price.',
+  // MODEL CODES ARE CARS, NOT SIZES (live 16 Dec, Bohara Motors: "74L BONAT AVAILABLE HAI KYA" was read as a 74-litre
+  // pack and WagonR (67L) hinges were offered; 74L is the Swift 2nd Gen code, the bonnet 57300M74L00).
+  '- model: a Maruti model code they wrote, as "M" + the code: "74L" -> "M74L", "67L" -> "M67L", "72R" -> "M72R", "M68K" -> "M68K" (digits then a letter, or M + that). It is the CAR, never a size or a quantity; also name the car in car (74L = Swift 2nd Gen / Dzire 2nd Gen / Ertiga 1st Gen; 67L = WagonR 2nd Gen / A-Star / Zen Estilo; 69R = WagonR 3rd Gen / Celerio 2nd Gen; 72R = Ciaz / Ertiga 2nd Gen / XL6; 68K = A-Star / Celerio / Ritz / WagonR K-series). null if none.',
+  '- size is for packs and liquids (oil, coolant, grease, spray, paint) and wipers only: a body or mechanical part (bonnet, hinge, bumper, door, pad, arm, mounting) has no size.',
+  '- query: 2-5 words to search a parts catalogue whose names read like "Car Engine Oil | Cartrends | 5w30 Semi Synthetic | 3500ml" or "Bonnet | Swift / Dzire": the item and the grade, plus the brand ("engine oil 5w30 cartrends"), plus the first car name for a model code ("bonnet swift"). No quantity, no price, no model code.',
   'Never invent anything they did not write. Words you do not understand stay out.',
 ].join('\n');
 
@@ -81,9 +85,16 @@ function clean(j) {
     qty: num(j.qty),
     unit: str(j.unit, 20),
     mrp: num(j.mrp),
-    car: str(j.car, 40),
+    car: str(j.car, 80),
+    model: (() => { const m = compact(j.model).toUpperCase().match(/^M?(\d{2,3}[A-Z])$/); return m ? 'M' + m[1] : null; })(),
     query: str(j.query, 80),
   };
+  // A size that is only the model code over again ("74L" -> "74000 ml" beside model M74L) is dropped.
+  if (spec.model && spec.size) {
+    const v = sizeOf(spec.size);
+    const code = spec.model.slice(1).match(/^(\d+)L$/);
+    if (v && v.kind === 'ml' && code && v.value === Number(code[1]) * 1000) spec.size = null;
+  }
   return spec.item || spec.query ? spec : null;
 }
 
@@ -112,7 +123,7 @@ function describe(spec) {
 }
 
 // Anything to hold a part to?
-const checkable = (spec) => Boolean(spec && (spec.brand || (spec.grade || []).length || sizeOf(spec.size || '') || spec.mrp));
+const checkable = (spec) => Boolean(spec && (spec.brand || (spec.grade || []).length || sizeOf(spec.size || '') || spec.mrp || spec.model));
 
 // A size in a text, as { kind, value }: volume in ml, or inches. null when none.
 function sizeOf(text) {
@@ -160,6 +171,11 @@ function check(spec, part) {
   for (const v of spec.variant || []) {
     const vw = String(v).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
     if (!(compact(all).includes(compact(v)) || vw.every((w) => nameWords.some((n) => near(n, w))))) wrong.push({ what: 'variant', asked: v, found: name.slice(0, 60) });
+  }
+  // The Maruti model code: a Maruti-style part number (5 digits + M + code) must carry it (M74L asked, M67L found = wrong car).
+  if (spec.model) {
+    const pn = compact(part.partNo).toUpperCase().match(/^\d{5}(M\d{2,3}[A-Z])/);
+    if (pn && pn[1] !== spec.model) wrong.push({ what: 'car', asked: spec.model, found: pn[1] });
   }
   const a = sizeOf(spec.size);
   const b = sizeOf(name) || sizeOf(part.partNo);

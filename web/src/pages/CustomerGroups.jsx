@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Plus, X, Save, Search, Loader2, UserMinus, Users, RefreshCw, Crown, MessageCircle, CalendarPlus, Activity, Moon, Link2, Unlink, ArrowUpRight, Settings2, LayoutList } from 'lucide-react';
+import { Plus, X, Save, Search, Loader2, UserMinus, Users, RefreshCw, Crown, MessageCircle, CalendarPlus, Activity, Moon, Link2, Unlink, ArrowUpRight, Settings2, LayoutList, ListOrdered, GripVertical, ChevronsUp, CheckCircle2, Clock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -25,13 +25,13 @@ export default function CustomerGroups({ dashKey }) {
   return (
     <div className="space-y-4">
       <div className="inline-flex rounded-md border bg-background p-0.5" role="tablist" aria-label="Customer groups">
-        {[['groups', 'Groups', LayoutList], ['defaults', 'New group settings', Settings2]].map(([k, l, I]) => (
+        {[['groups', 'Groups', LayoutList], ['queue', 'Queue', ListOrdered], ['defaults', 'New group settings', Settings2]].map(([k, l, I]) => (
           <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={cn('inline-flex items-center gap-1.5 rounded-[4px] px-3 py-1 text-xs font-medium transition-colors duration-150 cursor-pointer', tab === k ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground')}>
             <I className="h-3.5 w-3.5" />{l}
           </button>
         ))}
       </div>
-      {tab === 'groups' ? <Groups req={req} /> : <div className="max-w-2xl"><Defaults req={req} /></div>}
+      {tab === 'groups' ? <Groups req={req} /> : tab === 'queue' ? <Queue req={req} /> : <div className="max-w-2xl"><Defaults req={req} /></div>}
     </div>
   );
 }
@@ -499,6 +499,126 @@ function Groups({ req }) {
               )}
             </div>
           )}
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+// THE QUEUE (founder, 17 Dec: "i want to see how much group are till in queue and who made it … where i can priortize
+// queue customer who made on next 15 batch by drag and drop to top"). The bot makes at most N groups a day, 9 am – 9 pm;
+// the rest wait here in order. Drag a customer up (or press "To top") and the order is saved at once.
+function Queue({ req }) {
+  const [d, setD] = useState(null);
+  const [list, setList] = useState([]);
+  const [err, setErr] = useState('');
+  const [msg, setMsg] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [drag, setDrag] = useState(null);
+  const [over, setOver] = useState(null);
+  const [q, setQ] = useState('');
+  const load = async () => {
+    try { const j = await req('/api/customer-groups/queue'); setD(j); if (!saving) setList(j.queue); setErr(''); } catch (e) { setErr(e.message); }
+  };
+  useEffect(() => { load(); const t = setInterval(load, 60000); return () => clearInterval(t); }, []);
+  const save = async (next, what) => {
+    setList(next); setSaving(true); setErr(''); setMsg('');
+    try { const j = await req('/api/customer-groups/queue', { method: 'PUT', body: JSON.stringify({ order: next.map((x) => x.accountId) }) }); setD(j); setList(j.queue); setMsg(what); }
+    catch (e) { setErr(e.message); load(); }
+    setSaving(false);
+  };
+  const move = (from, to, what) => {
+    if (from === to || from == null || to == null) return;
+    const next = [...list];
+    const [x] = next.splice(from, 1);
+    next.splice(to, 0, x);
+    save(next, what || `${x.name || x.accountId} moved to number ${to + 1}.`);
+  };
+  const batch = d ? (d.batchToday ? d.leftToday : d.perDay) : 15;
+  const t = q.trim().toLowerCase();
+  const shown = list.map((x, i) => [x, i]).filter(([x]) => !t || [x.name, x.accountId, x.phone].join(' ').toLowerCase().includes(t));
+  const when = !d ? '' : !d.on ? 'Auto groups are switched off' : d.batchToday ? `next ${d.leftToday} are made today, before 9 pm` : `next ${d.perDay} are made from 9 am${d.working ? ' tomorrow' : ''}`;
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="Waiting in queue" n={d ? list.length : null} sub={when || 'Reading…'} Icon={Clock} tone="bg-wait-bg text-wait" on={false} onClick={() => {}} />
+        <Stat label="Made today" n={d ? d.madeToday : null} sub={d ? `of ${d.perDay} a day` : ''} Icon={CheckCircle2} tone="bg-ok-bg text-ok" on={false} onClick={() => {}} />
+        <Stat label="Left today" n={d ? d.leftToday : null} sub={d ? (d.working ? 'made between 9 am and 9 pm' : 'nothing is made before 9 am or after 9 pm') : ''} Icon={CalendarPlus} tone="bg-info-bg text-info" on={false} onClick={() => {}} />
+        <Stat label="Made, last 7 days" n={d ? d.made.length : null} sub="by the bot, from the queue" Icon={Users} tone="bg-muted text-charcoal" on={false} onClick={() => {}} />
+      </div>
+      {err ? <div className="rounded-md bg-bad-bg px-3 py-2 text-sm text-bad">{err}</div> : null}
+      {msg ? <div className="rounded-md bg-ok-bg px-3 py-2 text-sm text-ok">{msg}</div> : null}
+
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+        <Card className="flex min-h-0 flex-col overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b p-3">
+            <div>
+              <div className="text-[14px] font-semibold">Queue</div>
+              <div className="text-[12px] text-muted-foreground">Drag a customer up to have their group made sooner. The first {batch} are the next batch.</div>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input className="h-8 w-48 pl-8 text-xs" placeholder="Find customer…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find customer in queue" />
+              </div>
+              {saving ? <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /> : null}
+              <Button variant="ghost" size="sm" className="h-8" onClick={load} title="Read the queue again"><RefreshCw />Refresh</Button>
+            </div>
+          </div>
+          <div className="h-[calc(100vh-300px)] min-h-[320px] max-h-[720px] overflow-y-auto scroll-list" aria-label="Queue">
+            {!d ? <div className="space-y-3 p-3">{Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
+              : !list.length ? <div className="p-10 text-center text-sm text-muted-foreground">Nobody is waiting. New customers get their group the same day.</div>
+              : !shown.length ? <div className="p-10 text-center text-sm text-muted-foreground">No customer in the queue matches.</div>
+              : shown.map(([x, i]) => {
+                const first = i < batch;
+                const cut = i === batch - 1 && list.length > batch && !t;
+                return (
+                  <div key={x.accountId}>
+                    <div
+                      draggable={!saving && !t}
+                      onDragStart={(e) => { setDrag(i); e.dataTransfer.effectAllowed = 'move'; }}
+                      onDragOver={(e) => { if (drag == null) return; e.preventDefault(); setOver(i); }}
+                      onDragLeave={() => setOver((o) => (o === i ? null : o))}
+                      onDrop={(e) => { e.preventDefault(); const f = drag; setDrag(null); setOver(null); move(f, i); }}
+                      onDragEnd={() => { setDrag(null); setOver(null); }}
+                      className={cn('group flex items-center gap-2 border-b border-border/70 px-2 py-2 transition-colors duration-100', drag === i && 'opacity-40', over === i && drag != null && drag !== i && (drag > i ? 'border-t-2 border-t-primary' : 'border-b-2 border-b-primary'), first ? 'bg-ok-bg/40' : '')}
+                    >
+                      <span className={cn('grid h-7 w-6 shrink-0 place-items-center text-muted-foreground', !t && !saving ? 'cursor-grab active:cursor-grabbing' : 'opacity-30')} aria-hidden><GripVertical className="h-4 w-4" /></span>
+                      <span className={cn('num grid h-6 min-w-6 shrink-0 place-items-center rounded-full px-1.5 text-[11px] font-semibold', first ? 'bg-ok text-white' : 'bg-muted text-muted-foreground')}>{i + 1}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13.5px] font-medium">{x.name || 'Account ' + x.accountId}</span>
+                        <span className="block truncate text-[11.5px] text-muted-foreground">Account {x.accountId}{x.phone ? ' · ' + fmtPhone(x.phone) : ''}{x.from ? ' · ' + x.from : ''}{x.at ? ' · waiting since ' + ago(x.at) : ''}</span>
+                      </span>
+                      {i > 0 ? <Button variant="ghost" size="sm" className="h-7 shrink-0 px-2 text-[11.5px] opacity-70 group-hover:opacity-100" disabled={saving} onClick={() => move(i, 0, `${x.name || x.accountId} is first now.`)} title="Make this group next"><ChevronsUp />To top</Button> : <Badge variant="secondary" className="shrink-0 text-[10px]">next</Badge>}
+                    </div>
+                    {cut ? <div className="flex items-center gap-2 bg-muted/60 px-3 py-1 text-[11px] font-medium text-muted-foreground"><span className="h-px flex-1 bg-border" />above: {d.batchToday ? 'made today' : 'next batch'} · below: later<span className="h-px flex-1 bg-border" /></div> : null}
+                  </div>
+                );
+              })}
+          </div>
+          {d && list.length ? <div className="border-t px-3 py-2 text-[11.5px] text-faint">{t ? 'Clear the search to drag. ' : ''}{list.length.toLocaleString('en-IN')} waiting · {batch} in the next batch{list.length > batch ? ` · the rest after ${Math.ceil((list.length - batch) / (d.perDay || 15))} more day(s)` : ''}</div> : null}
+        </Card>
+
+        <Card className="h-fit overflow-hidden">
+          <div className="border-b p-3">
+            <div className="text-[14px] font-semibold">Made by the bot</div>
+            <div className="text-[12px] text-muted-foreground">Groups made from the queue, last 7 days, newest first.</div>
+          </div>
+          <div className="max-h-[720px] divide-y overflow-y-auto scroll-thin">
+            {!d ? <div className="p-3"><Skeleton className="h-32 w-full" /></div>
+              : !d.made.length ? <div className="p-8 text-center text-sm text-muted-foreground">No group made from the queue in the last 7 days.</div>
+              : d.made.map((x) => (
+                <div key={x.accountId + '-' + x.at} className="flex items-center gap-3 px-3 py-2">
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-ok-bg text-ok"><Users className="h-4 w-4" /></span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-medium">{x.name || 'Account ' + x.accountId}</span>
+                    <span className="block truncate text-[11.5px] text-muted-foreground">Account {x.accountId}{x.from ? ' · ' + x.from : ''}</span>
+                  </span>
+                  <span className="shrink-0 text-right text-[11.5px] text-muted-foreground"><span className="block">{shortDate(x.at)}, {clock(x.at)}</span>{x.groupId ? <a className="text-primary hover:underline" href={'/?chat=' + encodeURIComponent(`wag-${x.groupId}@whapi`)}>Open chat</a> : null}</span>
+                </div>
+              ))}
+          </div>
         </Card>
       </div>
     </div>

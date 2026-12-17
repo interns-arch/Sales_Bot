@@ -54,6 +54,7 @@ function root() {
   r.queue = r.queue || []; // [{ accountId, name, phone, from, at }]
   r.made = r.made || {}; // 'YYYY-MM-DD' -> count
   r.greeted = r.greeted || {}; // group id -> at
+  r.madeLog = r.madeLog || []; // [{ accountId, name, from, at, groupId }], newest last, 30 days
   return r;
 }
 function remember(accountId, result) {
@@ -227,6 +228,8 @@ async function runQueue(bot, { now = Date.now() } = {}) {
         r.greeted[String(res.groupId)] = Date.now(); // create() posts the greeting itself
         r.seen[q.accountId] = { at: Date.now(), result: 'made' };
         out.push(Number(q.accountId));
+        r.madeLog.push({ accountId: Number(q.accountId), name: q.name, phone: q.phone || null, from: q.from || null, queuedAt: q.at || null, at: Date.now(), groupId: String(res.groupId) });
+        r.madeLog = r.madeLog.filter((x) => x && Date.now() - x.at < 30 * DAY);
         store.log('auto-group', `${q.name} (${q.accountId}): group made (${r.made[today]}/${perDay()} today)`);
       } else {
         // create() keeps a failed one and tries it again itself (customerGroup.retryFailed).
@@ -240,6 +243,46 @@ async function runQueue(bot, { now = Date.now() } = {}) {
     running = false;
   }
   return out;
+}
+
+// THE QUEUE ON THE DASHBOARD (founder, 17 Dec: "i want to see how much group are till in queue and who made it in
+// dashboard customer group tab where i can priortize queue customer who made on next 15 batch by drag and drop to top").
+// -> { on, perDay, madeToday, leftToday, working, queue: [{ …, nextBatch }], made: [newest first, 7 days] }
+function queueView(now = Date.now()) {
+  const r = root();
+  const today = dayOf(now);
+  const madeToday = r.made[today] || 0;
+  const leftToday = Math.max(0, perDay() - madeToday);
+  const working = workingHours(now);
+  // The next batch: what is still allowed today while it is 9 am – 9 pm, else the next morning's full count.
+  const batch = working && leftToday ? leftToday : perDay();
+  const queue = r.queue.map((q, i) => ({ accountId: Number(q.accountId), name: q.name || '', phone: q.phone || null, from: q.from || null, at: q.at || null, pos: i + 1, nextBatch: i < batch }));
+  // Groups made before the log existed (15–17 Dec): from what was looked at, named from the customer-group record.
+  const logged = new Set((r.madeLog || []).map((x) => String(x.accountId)));
+  const groupsRec = store.load().customerGroups || {};
+  const older = Object.entries(r.seen)
+    .filter(([id, x]) => x && x.result === 'made' && !logged.has(String(id)) && now - x.at < 7 * DAY)
+    .map(([id, x]) => ({ accountId: Number(id), name: (groupsRec[id] && (groupsRec[id].firm || groupsRec[id].name)) || '', from: null, at: x.at, groupId: (groupsRec[id] && groupsRec[id].groupId) || null }));
+  const made = [...(r.madeLog || []).filter((x) => x && now - x.at < 7 * DAY), ...older].sort((x, y) => y.at - x.at);
+  return { on: on(), perDay: perDay(), madeToday, leftToday, working, batchToday: working && leftToday > 0, queue, made };
+}
+
+// A NEW ORDER for the queue, from the dashboard: the account ids in the order wanted. One queued meanwhile and not in
+// the list keeps its place after them; an id no longer in the queue is ignored. -> { ok, queue } | { error }
+function reorder(order, by = 'dashboard') {
+  if (!Array.isArray(order)) return { error: 'order must be a list of account ids' };
+  const r = root();
+  const want = order.map(Number).filter((x) => Number.isInteger(x) && x > 0);
+  const byId = new Map(r.queue.map((q) => [Number(q.accountId), q]));
+  const seenIds = new Set();
+  const next = [];
+  for (const id of want) if (byId.has(id) && !seenIds.has(id)) (seenIds.add(id), next.push(byId.get(id)));
+  for (const q of r.queue) if (!seenIds.has(Number(q.accountId))) next.push(q);
+  const moved = next.some((q, i) => Number(q.accountId) !== Number((r.queue[i] || {}).accountId));
+  r.queue = next;
+  store.save();
+  if (moved) store.log('auto-group', `queue reordered by ${by}: ${next.slice(0, 5).map((q) => q.name || q.accountId).join(', ')}${next.length > 5 ? ' …' : ''} first`);
+  return { ok: true, queue: queueView().queue };
 }
 
 // A MESSAGE IN THE FIELD SALES GROUP: each phone or GST number in it.
@@ -310,4 +353,4 @@ function start(bot) {
   if (t.unref) t.unref();
 }
 
-module.exports = { consider, fromText, isFieldSales, runQueue, backfill, start, dummyPhone, _bot: null, _gapMs: 60 * 1000, _setGroups: (byPhone) => { groups = { at: Date.now(), byPhone }; }, _ist: { dayOf, hourOf } };
+module.exports = { consider, fromText, isFieldSales, runQueue, queueView, reorder, backfill, start, dummyPhone, _bot: null, _gapMs: 60 * 1000, _setGroups: (byPhone) => { groups = { at: Date.now(), byPhone }; }, _ist: { dayOf, hourOf } };

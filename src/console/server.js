@@ -491,6 +491,14 @@ function mountDashboard(app, bots = {}) {
       res.status(502).json({ error: 'The group list could not be read: ' + String(e.message || e).slice(0, 120) });
     }
   });
+  // THE AUTO-GROUP QUEUE (core/autoGroup; founder, 17 Dec): what waits, the next batch, the groups made; and a new order.
+  app.get('/api/customer-groups/queue', guard, (req, res) => res.json(require('../core/autoGroup').queueView()));
+  app.put('/api/customer-groups/queue', guard, express.json({ limit: '64kb' }), (req, res) => {
+    const by = String((req.body && req.body.by) || '').trim().slice(0, 40) || (isSuper(req) ? 'Super Admin' : 'an admin');
+    const r = require('../core/autoGroup').reorder(req.body && req.body.order, by);
+    if (r.error) return res.status(400).json({ ok: false, error: r.error });
+    res.json({ ok: true, ...require('../core/autoGroup').queueView() });
+  });
   app.get('/api/customer-groups/:id/members', guard, async (req, res) => {
     try {
       res.json(await gm().members(req.params.id));

@@ -165,6 +165,15 @@ async function similarEpisodes(chatKey, vec, n = 3, notIds = []) {
     .map(rowOut);
 }
 
+async function firstEpisodeStart(chatKey) {
+  if (usePg() && (await ensure())) {
+    const r = await db().query('SELECT min(started_at) s FROM bot_episodes WHERE chat_key = $1', [chatKey]);
+    return r && r.rows[0] && r.rows[0].s ? new Date(r.rows[0].s).toISOString() : null;
+  }
+  const l = readJsonl('episodes.jsonl').filter((x) => x.chat_key === chatKey).map((x) => x.started_at).sort();
+  return l[0] || null;
+}
+
 async function countEpisodes(chatKey) {
   if (usePg() && (await ensure())) {
     const r = await db().query('SELECT count(*) n FROM bot_episodes WHERE chat_key = $1', [chatKey]);
@@ -265,4 +274,4 @@ async function quietChats(sinceIso, quietIso, limit = 200) {
     .map((c) => ({ chatKey: c.key, lastAt: c.at, group: c.group }));
 }
 
-module.exports = { usePg, ensure, addEpisode, recentEpisodes, similarEpisodes, countEpisodes, markOf, setMark, getProfile, putProfile, profileHistory, messagesAfter, quietChats, _reset: () => (ready = false) };
+module.exports = { usePg, ensure, addEpisode, recentEpisodes, similarEpisodes, countEpisodes, firstEpisodeStart, markOf, setMark, getProfile, putProfile, profileHistory, messagesAfter, quietChats, _reset: () => (ready = false) };

@@ -43,7 +43,12 @@ process.env.MEMORY_BACKFILL_DAYS = String(days);
       }
       continue;
     }
-    made += await memory.episodes.closeChat(c.chatKey, { isGroup: c.group, now, source: 'backfill', max: 200 });
+    // A chat that already has episodes: the talk before its first one. Else from the start of the stretch.
+    const first = await memory.store.firstEpisodeStart(c.chatKey);
+    const from = new Date(now - days * 86400000).toISOString();
+    made += first
+      ? Date.parse(first) > Date.parse(from) ? await memory.episodes.closeChat(c.chatKey, { isGroup: c.group, now, source: 'backfill', max: 400, from, before: first }) : 0
+      : await memory.episodes.closeChat(c.chatKey, { isGroup: c.group, now, source: 'backfill', max: 400 });
     if (n % 25 === 0) console.log(`${n}/${Math.min(chats.length, limit)} chats, ${made} episodes`);
   }
   if (dry) {

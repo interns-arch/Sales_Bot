@@ -100,18 +100,21 @@ async function summarize(chatKey, s, isGroup, source) {
 // The finished sessions of one chat since its mark become episodes. force: the last one too, quiet or not (a "hi").
 // -> episodes written
 const busy = new Set();
-async function closeChat(chatKey, { force = false, isGroup = false, now = Date.now(), source = 'live', max = 6 } = {}) {
+// from / before (the backfill): the messages in that stretch instead of those after the mark — older talk of a chat
+// that already has episodes. The mark only ever moves forward, so it is not set back by this.
+async function closeChat(chatKey, { force = false, isGroup = false, now = Date.now(), source = 'live', max = 6, from = null, before = null } = {}) {
   if (!chatKey || busy.has(chatKey)) return 0;
   busy.add(chatKey);
   let made = 0;
   try {
-    const mark = (await mem.markOf(chatKey)) || new Date(now - FIRST_DAYS() * 86400000).toISOString();
-    const msgs = await mem.messagesAfter(chatKey, mark);
+    const mark = from || (await mem.markOf(chatKey)) || new Date(now - FIRST_DAYS() * 86400000).toISOString();
+    let msgs = await mem.messagesAfter(chatKey, mark, before ? 5000 : 800);
+    if (before) msgs = msgs.filter((e) => Date.parse(e.at) < Date.parse(before));
     if (!msgs.length) return 0;
     const sessions = split(msgs);
     // The last one is still going unless it is quiet (or forced); a forced close leaves the last minute alone (the
     // "hi" that forced it is the start of the next one).
-    const done = sessions.filter((s, i) => i < sessions.length - 1 || now - s.last >= QUIET_MS() || force);
+    const done = sessions.filter((s, i) => i < sessions.length - 1 || now - s.last >= QUIET_MS() || force || before);
     for (const s of done.slice(0, max)) {
       if (force && s === sessions[sessions.length - 1]) {
         s.list = s.list.filter((e) => now - Date.parse(e.at) > 60000);

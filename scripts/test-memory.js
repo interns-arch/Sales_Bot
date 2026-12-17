@@ -131,6 +131,22 @@ prof._setLearner(async (user) => {
   await ep.closeChat(KEY, { now: Date.now() + 10 * H });
   check('model down: nothing written, the mark stays (tried again later)', (await memory.store.markOf(KEY)) === before);
 
+  console.log('\n[backfill: older talk of a chat that already has episodes]');
+  ep._setSummarizer(async () => ({ summary: 'Older: asked for clutch plates.', outcome: 'enquiry', parts: [], cars: [], open: '' }));
+  const OLD = '919811100001';
+  const ol = [];
+  const om = (at, dir, text) => ol.push(JSON.stringify({ at: new Date(at).toISOString(), dir, chatId: OLD + '@cloud', phone: OLD, kind: 'text', text }));
+  om(T0 - 20 * 24 * H, 'in', 'clutch plate chahiye'); om(T0 - 20 * 24 * H + 60000, 'out', 'Checking.');
+  om(T0, 'in', 'brake shoe'); om(T0 + 60000, 'out', 'Available.');
+  fs.appendFileSync(path.join(DIR, 'chats.jsonl'), ol.join('\n') + '\n');
+  await memory.store.addEpisode({ chatKey: OLD, startedAt: new Date(T0).toISOString(), endedAt: new Date(T0 + 60000).toISOString(), messages: 2, summary: 'Asked for brake shoes.', outcome: 'enquiry' });
+  await memory.store.setMark(OLD, new Date(T0 + 60000).toISOString());
+  const first = await memory.store.firstEpisodeStart(OLD);
+  const nb = await ep.closeChat(OLD, { from: new Date(T0 - 60 * 24 * H).toISOString(), before: first, source: 'backfill', max: 400 });
+  const all = await memory.store.recentEpisodes(OLD, 10);
+  check('the older session written, the one already there not again', nb === 1 && all.length === 2 && all[1].summary.startsWith('Older') && all[1].source === 'backfill', all);
+  check('the mark did not go back', (await memory.store.markOf(OLD)) === new Date(T0 + 60000).toISOString());
+
   console.log('\n[wired in]');
   const src = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
   check('the agent: memory once per session, "hi" closes first', /memoryShown\.get\(chatId\) === thread/.test(src('src/agent/index.js')) && /episodes\.onGreeting/.test(src('src/agent/index.js')) && /content: remembered \+ group/.test(src('src/agent/index.js')));

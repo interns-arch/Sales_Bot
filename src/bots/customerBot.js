@@ -2111,6 +2111,12 @@ Order place karun?`);
       if (open && open.lines.length && text.length <= 80 && ONLY_WORD.test(text) && ONLY_AVAILABLE.test(text)) {
         return this.keepAvailable(m, text, reply, t, open);
       }
+      // RIGHT AFTER A SHEET, "WHAT IS AVAILABLE?" KEEPS ONLY WHAT IS IN STOCK (founder, 17 Dec: "when he say give only
+      // avilable part the bot should give only avilable part"; live, Prateek Sir: "Tell me what is available" under the
+      // 129-item availability file got "Kis part ke liye check karun sir?"). The model reads the ask (core/sheetJobs).
+      if (open && open.lines.length && text.length <= 160 && require('../core/sheetJobs').last(m.chatId) && (await require('../core/sheetJobs').asksAvailable(text))) {
+        return this.keepAvailable(m, text, reply, t, open);
+      }
     }
 
     // Orders named by their number: "ORD-1036 aur ORD-1037 bhi cancel kar do"
@@ -3913,6 +3919,26 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       `Removed ${dropped.length} item(s) not in stock${cut ? `; ${cut} cut to the quantity in stock` : ''}.`,
       `${dropped.length} item jo stock mein nahi hain hata diye${cut ? `; ${cut} ki quantity stock jitni kar di` : ''}.`,
     );
+    // A cart from a sheet comes back as a sheet: the available lines only, as an Excel file (17 Dec).
+    const sj = require('../core/sheetJobs');
+    const fromSheet = sj.last(m.chatId);
+    if (fromSheet && this.transport.sendDocument) {
+      try {
+        const name = String(fromSheet.file || 'order').replace(/ - availability\.xlsx$/i, '').replace(/\.[^.]+$/, '') + ' - available only.xlsx';
+        await this.transport.sendDocument(
+          m.chatId,
+          sheet.buildReplySheet(order),
+          name,
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          t(`Only the available items: ${order.lines.length} of ${n}.\n${note}\nShall I send this for approval?`, `Sirf available items: ${n} mein se ${order.lines.length}.\n${note}\nYe approval ke liye bhej dun?`),
+        );
+        const c = sj.done(m.chatId, { file: name, lines: order.lines });
+        conversation.record(m.chatId, 'us', `📄 [Excel file sent: ${name} — only the ${c.items} available items]`);
+        return true;
+      } catch (e) {
+        store.log(this.key, 'available-only sheet failed, sending text: ' + String((e && e.message) || e).slice(0, 120));
+      }
+    }
     return reply(
       t(
         `Only the available items, then:\n${orders.summary(order)}\n\n${note}\nShall I send this for approval?`,

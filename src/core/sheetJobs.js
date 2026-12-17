@@ -61,8 +61,28 @@ function brief(chatId, now = Date.now()) {
   return (
     `${mins} min ago we sent them an Excel file "${c.file}" answering the order sheet they sent: ${c.items} items, ` +
     `${c.inStock} fully in stock, ${c.partial} partly, ${c.none} not in stock — with stock and rate for each line, and the cart made from it. ` +
-    `If they ask what is available, or about that list, point them to that file (and its numbers above) — do not ask which part.`
+    `If they ask about that list, point them to that file (and its numbers above) — do not ask which part. (Asking for only the available items is handled before you: the cart is cut to what is in stock and sent back.)`
   );
 }
 
-module.exports = { ackText, ackMin, minutesFor, done, last, brief, countLines, _reset: () => sent.clear() };
+// Do they want only what is in stock from that list? Read by the model (founder, 17 Dec: "when he say give only avilable
+// part the bot should give only avilable part"; live, Prateek Sir: "Tell me what is available"). Asked only right after
+// a sheet we answered, with a cart open. -> true / false (false when the model cannot be asked).
+async function asksAvailable(text) {
+  const said = String(text || '').trim();
+  if (!said) return false;
+  const ai = require('./ai');
+  if (!(ai.modelAvailable() || ai._stubbed())) return false;
+  try {
+    const r = await ai._model(
+      'A car-parts shop\'s bot just sent a customer an Excel file answering the order list they sent: each line in stock, partly, or not in stock, and a cart made of all of it. The customer then wrote the message below (English, Hindi or Hinglish). Return ONLY JSON {"onlyAvailable": true|false}. onlyAvailable is true when they want only the parts that are in stock / available from that list — "tell me what is available", "jo available hai wahi do", "avl wala bhejo", "stock wala hi", "only available", "jo hai wo bhej do". false for anything else: a new part, a question about one part, price, discount, delivery, a yes/no to the order, a greeting.',
+      JSON.stringify({ message: said.slice(0, 300) }),
+      { timeoutMs: 8000 },
+    );
+    return Boolean(r && r.onlyAvailable === true);
+  } catch (_) {
+    return false;
+  }
+}
+
+module.exports = { ackText, ackMin, minutesFor, done, last, brief, countLines, asksAvailable, _reset: () => sent.clear() };

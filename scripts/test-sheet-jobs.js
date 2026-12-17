@@ -45,6 +45,17 @@ const check = (name, ok, got) => {
   const st = fs.readFileSync(path.join(__dirname, '../src/core/smallTalk.js'), 'utf8');
   check('the chat reply reads the brief', /What we just sent them: /.test(st));
 
+  console.log('\n[only the available ones, read by the model]');
+  const ai = require('../src/core/ai');
+  check('no model: never taken as asking', (await sj.asksAvailable('Tell me what is available')) === false);
+  ai._setModel(async (sys, user) => ({ onlyAvailable: /available|avl|stock wal|jo hai/i.test(JSON.parse(user).message) }));
+  check('"Tell me what is available" (Prateek Sir, 17 Dec): yes', (await sj.asksAvailable('Tell me what is available')) === true);
+  check('a new part: no', (await sj.asksAvailable('45201M68M01 2 pc')) === false);
+  ai._setModel(async () => { throw new Error('down'); });
+  check('model down: no', (await sj.asksAvailable('jo available hai wahi do')) === false);
+  ai._setModel(null);
+  check('the brief no longer says to point only to the file for it', /handled before you/.test(sj.brief('c1') || 'handled before you'));
+
   console.log(fails ? `\n${fails} FAILED` : '\nall passed');
   process.exit(fails ? 1 : 0);
 })().catch((e) => {

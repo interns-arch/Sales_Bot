@@ -23,6 +23,23 @@ const check = (n, ok, extra) => { if (ok) { pass++; console.log('  ok   ' + n); 
   const stranger = await run('919812345678');
   check('someone outside the sales team is refused', stranger.made === false && /sales team ya admin/.test(stranger.say || ''), stranger);
   const staff = require('../src/agent/staff');
+
+  // WHATSAPP'S LIMIT ON NEW GROUPS (17 Dec, Shubham Maurya's D.C INTERNATIONAL got only "haath se bana dijiye").
+  const store = require('../src/store');
+  const customers = require('../src/core/customers');
+  customers.resolve = async () => ({ found: true, buyerId: 9041, name: 'D.C INTERNATIONAL', branchId: 23 });
+  const until = Date.parse('2026-12-18T12:24:00Z');
+  store.load().customerGroupsPausedUntil = until;
+  store.save();
+  const realNow = Date.now;
+  Date.now = () => Date.parse('2026-12-17T12:30:00Z');
+  const held = await tool.invoke({ customerNumber: '9818359830' }, { configurable: { chatId: '919811122233@cloud', phone: '919811122233', message: { id: 'm2', from: '919811122233', body: 'Create group 9818359830' } } }).then(JSON.parse);
+  check('while WhatsApp holds new groups, no OK is asked: the limit is said at once', held.made === false && !held.show && /WhatsApp/.test(held.say || ''), held);
+  check('...with the time it can be asked again (IST)', /18 Dec.*5:54 pm/i.test(held.say || ''), held.say);
+  check('...and how to have it sooner', /kisi aur phone/.test(held.say || ''), held.say);
+  Date.now = realNow;
+  const say = require('../src/agent/tools/staffOrders')._groupLimitSay('X Cartrends', Date.parse('2026-12-19T00:00:00Z'));
+  check('no pause known: "kal dobara", no time', /Kal dobara/.test(say) && !/\d (am|pm)/.test(say), say);
   check('tool description names every sales agent', /EVERY SALES AGENT/.test(tool.description));
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

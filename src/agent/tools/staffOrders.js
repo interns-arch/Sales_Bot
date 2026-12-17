@@ -1771,6 +1771,7 @@ const customerGroupTool = tool(
       const answers = { phone: asked.phone, createdByPhone: '91' + me };
       const g = await cg.create(c.bot || null, { accountId: asked.accountId, firm: asked.name, answers, branchId: asked.branchId || null }).catch((e) => ({ failed: String((e && e.message) || e).slice(0, 120) }));
       store.log('staff-tools', `${chatId}: customer group for ${asked.name} (account ${asked.accountId}) on the admin's ok — ${g.groupId ? 'made ' + g.groupId : g.skipped || g.failed}`);
+      if (!g.groupId && g.skipped !== 'already has a group' && (cg.limited(g.failed) || cg.pausedUntil())) return JSON.stringify({ made: false, why: "WhatsApp's limit on new groups", say: groupLimitSay(cg.nameFor(asked.name)), sayRule: 'Paste "say" exactly.' });
       if (!g.groupId) return JSON.stringify({ made: false, why: g.skipped === 'already has a group' ? 'it already has a group' : 'the group could not be made just now — it can be made by hand', say: g.skipped === 'already has a group' ? `${asked.name} ka group pehle se hai.` : `${cg.nameFor(asked.name)} abhi nahi ban paya — haath se bana dijiye.` });
       return JSON.stringify({ made: true, say: `👥 *${g.name}* ban gaya — invite link ${(g.sentTo || []).length} logon ko bhej diya.${(g.failed || []).length ? ' (' + g.failed.length + ' ko nahi gaya)' : ''}${g.link ? '\n' + g.link : ''}`, sayRule: 'Paste "say" exactly.' });
     }
@@ -1789,6 +1790,10 @@ const customerGroupTool = tool(
     const name = cust.name || ('Account ' + cust.buyerId);
     const existing = require('../../core/groupCustomer').groupFor(cust.buyerId) || ((store.load().customerGroups || {})[cust.buyerId] || {}).groupId;
     if (existing) return JSON.stringify({ made: false, say: `${name} ka WhatsApp group pehle se hai — dusra nahi banega.` });
+    if (cg.pausedUntil()) {
+      store.log('staff-tools', `${chatId}: customer group for ${name} (account ${cust.buyerId}) — not tried, WhatsApp's limit on new groups`);
+      return JSON.stringify({ made: false, why: "WhatsApp's limit on new groups", say: groupLimitSay(cg.nameFor(name)), sayRule: 'Paste "say" exactly.' });
+    }
     const agent = await require('../../core/customerAgent').agentFor(cust.buyerId, name).catch(() => null);
     const state = await cg.stateFor(cust.buyerId, { gstNo: cust.gstNo });
     const members = cg.membersFor({ phone: '91' + num, createdByPhone: '91' + me, state, agentPhone: agent && agent.phone });
@@ -1820,4 +1825,17 @@ const customerGroupTool = tool(
 const TOOLS = [customerGroupTool, oneByOne, searchOpenAgain, findCustomer, useCustomer, takeList, partsFromPdf, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
 // request_discount stays for its checks (scripts/smoke); agents get discount_setup.
-module.exports = { _incompleteNumbers: incompleteNumbers, _wholeNumbersAsWritten: wholeNumbersAsWritten, customerFirst, TOOLS, partDetails, listFirst, heldAskedFor: (chatId, id) => { const h = heldAsked.get(chatId); return Boolean(h && h.id === id); }, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };
+
+// WHATSAPP'S LIMIT ON NEW GROUPS (founder, 17 Dec, Shubham Maurya's D.C INTERNATIONAL: "abhi nahi ban paya — haath se
+// bana dijiye" said nothing of why). The group number may make no new group until the pause core/customerGroup set.
+function groupLimitSay(groupName, now = Date.now()) {
+  const until = require('../../core/customerGroup').pausedUntil(now);
+  const when = until
+    ? new Date(until).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true })
+    : '';
+  return `⚠️ *${groupName}* abhi nahi ban sakta — WhatsApp ne hamare group number se naye group banana kuch der ke liye rok diya hai (ek din mein bahut group bane).` +
+    (when ? `\n${when} ke baad dobara boliye.` : '\nKal dobara boliye.') +
+    '\nJaldi chahiye to kisi aur phone se group bana ke customer aur hamara group number add kar dijiye.';
+}
+
+module.exports = { _groupLimitSay: groupLimitSay, _incompleteNumbers: incompleteNumbers, _wholeNumbersAsWritten: wholeNumbersAsWritten, customerFirst, TOOLS, partDetails, listFirst, heldAskedFor: (chatId, id) => { const h = heldAsked.get(chatId); return Boolean(h && h.id === id); }, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

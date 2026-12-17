@@ -1078,7 +1078,12 @@ Order place karun?`);
       }
       const staffPhoto = await this.groupPaymentPhoto(m);
       if (staffPhoto === true) return true;
-      const partPhoto = staffPhoto === 'part';
+      // A STAFF PARTS PHOTO WITH WORDS ON IT is read like any staff message: is it for the bot, or for the customer or a
+      // colleague? (founder, 17 Dec: "check orix group why bot reply on agent alam"; live, Orix 🤝 Cartrends: Alam's parts
+      // page with "Front Skid plate plz verify" — asking the customer to confirm the part — got stock for 10 part numbers.)
+      // Without words, or with no model to read them, it is searched as before (founder, 13 Nov).
+      const photoWords = staffPhoto === 'part' && String(m.body || '').trim() && (require('../core/ai').modelAvailable() || require('../core/ai')._stubbed());
+      const partPhoto = staffPhoto === 'part' && !photoWords;
       // Staff's next line just after the bot answered may be for it (founder, 5 Nov; live, Tata Mahindra
       // group: a photo, then "6 pcs", got no reply). The model reads it below, as in any group.
       const lastSaid = conversation.turns(m.chatId).slice(-1)[0];
@@ -1115,7 +1120,7 @@ Order place karun?`);
           }
         }
         const lastBot = [...conversation.turns(m.chatId)].reverse().find((x) => x.role === 'us');
-        if (!partPhoto && !(await gc.forBot(words, lastBot && lastBot.text, require('../core/groupContext').recentLines(m.chatId, words).join(' | ')))) {
+        if (!partPhoto && !(await gc.forBot(photoWords ? `[sent with a photo of a parts list or parts page] ${words}` : words, lastBot && lastBot.text, require('../core/groupContext').recentLines(m.chatId, words).join(' | ')))) {
           store.log(this.key, `${m.chatId}: staff ${m.from} talking in the group, not to the bot — no reply`);
           conversation.record(m.chatId, 'admin', String(words || ''), m.profileName || m.from);
           return true;

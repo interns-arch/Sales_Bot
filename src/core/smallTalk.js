@@ -320,6 +320,7 @@ async function respond(chatId, message, phone, opts = {}) {
     `Language the customer writes in: ${style.language === 'hi' ? 'Hinglish' : 'English'}\n` +
     `Tone: ${style.formality}\n` +
     (name ? `Customer's name: ${name}\n` : '') +
+    (require('./sheetJobs').brief(chatId) ? `What we just sent them: ${require('./sheetJobs').brief(chatId)}\n` : '') +
     '\n' +
     (history ? `Conversation so far:\n${history}\n\n` : '') +
     `Their new message:\n${body}`;

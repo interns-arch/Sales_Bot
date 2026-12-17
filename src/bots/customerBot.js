@@ -13349,6 +13349,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
           `${expiredNote ? expiredNote + '\n' : ''}${heading || ''}\n${order.lines.length} item — ${t('confirm?', 'confirm karun?')}`.trim(),
         );
+        // Remembered, so "what is available?" next is answered from this file (core/sheetJobs, 17 Dec).
+        const sj = require('../core/sheetJobs').done(m.chatId, { file: name, lines: order.lines });
+        conversation.record(m.chatId, 'us', `📄 [Excel file sent: ${name} — ${sj.items} items: ${sj.inStock} in stock, ${sj.partial} partly, ${sj.none} not in stock]`);
         return true;
       } catch (e) {
         // Fall through to the text reply rather than leaving them with nothing.

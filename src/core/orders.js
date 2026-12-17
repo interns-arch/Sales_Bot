@@ -599,6 +599,8 @@ async function punch(order, opts = {}) {
   // The bot's number and the portal's, kept together (core/orderMap).
   require('./orderMap').record(order).catch(() => false);
   recordPlaced(order);
+  // A priority customer's order: the admins are told (core/priorityCustomers, 17 Dec).
+  require('./priorityCustomers').onOrder(order);
   // Its parts leave the chat's open enquiry, however it was punched (core/enquirySession.ordered).
   try {
     require('./enquirySession').ordered(order.chatId, order.portalCustomer && order.portalCustomer.buyerId, (order.lines || []).map((l) => l.partNo || l.item));

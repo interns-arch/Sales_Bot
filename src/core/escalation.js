@@ -900,6 +900,8 @@ async function create(
       );
     }, config.escalationTimeoutMs);
   }
+  // Money, a return, a complaint from a priority customer: the admins are told (core/priorityCustomers, 17 Dec).
+  if (e.reason === 'NOT_A_PART') require('./priorityCustomers').onHandoff({ chatId, customerPhone, item, customerName });
   return id;
 }
 

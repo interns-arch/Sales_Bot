@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, LayoutGroup, MotionConfig, motion, animate, useMotionValue, useTransform } from 'framer-motion';
 import {
-  Search, Download, ChevronRight, Eye, EyeOff, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, BarChart3, ArrowLeft, ArrowUpRight, Rows3, PieChart, FileText, MapPin, UserCog, Percent, Package, TrendingUp,
+  Search, Download, ChevronRight, Eye, EyeOff, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, BarChart3, ArrowLeft, ArrowUpRight, Rows3, PieChart, FileText, MapPin, UserCog, Percent, Package, TrendingUp, Star,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -17,6 +17,7 @@ import RecordStats from '@/pages/RecordStats.jsx';
 import Report, { openReport } from '@/pages/Report.jsx';
 import Approvals from '@/pages/Approvals.jsx';
 import CustomerGroups from '@/pages/CustomerGroups.jsx';
+import PriorityCustomers from '@/pages/PriorityCustomers.jsx';
 import StockLists from '@/pages/StockLists.jsx';
 import PartsStock from '@/pages/PartsStock.jsx';
 import AgentChange from '@/pages/AgentChange.jsx';
@@ -214,7 +215,7 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
   const { key, data, state, error, busy, load, signIn } = useDashboard();
   const health = useHealth(key, state === 'ready');
   const seg = (path.match(/^\/dashboard\/records\/([^/?#]+)/) || [])[1];
-  const tab = mode === 'records' && seg && (TABS[seg] || ['ratio', 'poc', 'agents', 'board', 'report', 'approvals', 'groups', 'stock', 'trend', 'replenish', 'beats', 'mapping', 'bulkdiscount'].includes(seg)) ? seg : null;
+  const tab = mode === 'records' && seg && (TABS[seg] || ['ratio', 'poc', 'agents', 'board', 'report', 'approvals', 'groups', 'priority', 'stock', 'trend', 'replenish', 'beats', 'mapping', 'bulkdiscount'].includes(seg)) ? seg : null;
   const nav = navigate || ((to) => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate')); });
   const [filter, setFilter] = useState('all');
   const [view, setView] = useState(() => store.get('dashView', 'records'));
@@ -382,7 +383,7 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
 
                   {!T ? (
                     <div className="p-3 sm:p-4">
-                      {tab === 'ratio' ? <OrderStats orders={data.orders || []} /> : tab === 'poc' ? <Poc dashKey={key} /> : tab === 'agents' ? <Agents dashKey={key} /> : tab === 'groups' ? <CustomerGroups dashKey={key} /> : tab === 'stock' ? <StockLists dashKey={key} /> : tab === 'trend' || tab === 'replenish' ? <PartsStock dashKey={key} /> : tab === 'approvals' ? (data.superAdmin ? <Approvals dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Approval categories are for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : tab === 'report' ? <Report key={location.search} data={data} dashKey={key} /> : tab === 'bulkdiscount' ? (data.superAdmin ? <BulkDiscount dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Bulk discount is for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : tab === 'mapping' ? (data.superAdmin ? <AgentChange dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Agent mapping requests are for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : tab === 'beats' ? (data.superAdmin ? <Beats dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Beat routes are for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : <AgentBoard dashKey={key} />}
+                      {tab === 'ratio' ? <OrderStats orders={data.orders || []} /> : tab === 'poc' ? <Poc dashKey={key} /> : tab === 'agents' ? <Agents dashKey={key} /> : tab === 'groups' ? <CustomerGroups dashKey={key} /> : tab === 'priority' ? <PriorityCustomers dashKey={key} /> : tab === 'stock' ? <StockLists dashKey={key} /> : tab === 'trend' || tab === 'replenish' ? <PartsStock dashKey={key} /> : tab === 'approvals' ? (data.superAdmin ? <Approvals dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Approval categories are for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : tab === 'report' ? <Report key={location.search} data={data} dashKey={key} /> : tab === 'bulkdiscount' ? (data.superAdmin ? <BulkDiscount dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Bulk discount is for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : tab === 'mapping' ? (data.superAdmin ? <AgentChange dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Agent mapping requests are for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : tab === 'beats' ? (data.superAdmin ? <Beats dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Beat routes are for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : <AgentBoard dashKey={key} />}
                     </div>
                   ) : (
                     <>
@@ -608,6 +609,7 @@ const TOOLS = [
   ['poc', Phone, 'POC numbers', "Customers' other order numbers"],
   ['agents', Users, 'Sales agents', 'Who the bot treats as staff'],
   ['groups', Users, 'Customer groups', 'Live: groups made, active and quiet; add or remove people'],
+  ['priority', Star, 'Priority customers', 'Your top 100 customers, in order; admins told of their orders and complaints'],
   ['stock', Package, "Today's stock", 'Complete stock file and brand-wise PDFs to download'],
   ['trend', TrendingUp, 'Parts & stock', 'Live part trend with the daily stock plan: enquiries and orders by month, out of stock, what to order — with filters'],
   ['approvals', KeyRound, 'Approval categories', 'Who approves what, and who is told'],

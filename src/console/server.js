@@ -492,6 +492,30 @@ function mountDashboard(app, bots = {}) {
     }
   });
   // THE AUTO-GROUP QUEUE (core/autoGroup; founder, 17 Dec): what waits, the next batch, the groups made; and a new order.
+  // PRIORITY CUSTOMERS (founder, 17 Dec): the top-100 list; admins told of their orders and hand-offs (core/priorityCustomers).
+  app.get('/api/priority-customers', guard, (req, res) => res.json({ max: require('../core/priorityCustomers').MAX, list: require('../core/priorityCustomers').list(), alerts: String(process.env.PRIORITY_ALERTS || 'on').toLowerCase() !== 'off' }));
+  app.get('/api/priority-customers/search', guard, (req, res) => {
+    const q = String(req.query.q || '').trim();
+    if (q.length < 2) return res.json({ rows: [] });
+    const t = require('../core/agentCustomers').table({ q, limit: 20 });
+    if (!t) return res.json({ rows: [], loading: true });
+    res.json({ rows: (t.rows || []).slice(0, 20).map((r) => ({ accountId: r.id, name: r.name, phone: r.phone, city: r.city, agent: r.agent })) });
+  });
+  app.post('/api/priority-customers', guard, express.json({ limit: '4kb' }), (req, res) => {
+    const out = require('../core/priorityCustomers').add(req.body || {}, isSuper(req) ? 'Super Admin' : 'an admin');
+    if (out.error) return res.status(400).json(out);
+    res.json({ ...out, list: require('../core/priorityCustomers').list() });
+  });
+  app.put('/api/priority-customers', guard, express.json({ limit: '16kb' }), (req, res) => {
+    const out = require('../core/priorityCustomers').reorder((req.body || {}).order, isSuper(req) ? 'Super Admin' : 'an admin');
+    if (out.error) return res.status(400).json(out);
+    res.json({ ...out, list: require('../core/priorityCustomers').list() });
+  });
+  app.delete('/api/priority-customers/:key', guard, (req, res) => {
+    const out = require('../core/priorityCustomers').remove(req.params.key, isSuper(req) ? 'Super Admin' : 'an admin');
+    if (out.error) return res.status(404).json(out);
+    res.json({ ...out, list: require('../core/priorityCustomers').list() });
+  });
   app.get('/api/customer-groups/queue', guard, (req, res) => res.json(require('../core/autoGroup').queueView()));
   app.put('/api/customer-groups/queue', guard, express.json({ limit: '64kb' }), (req, res) => {
     const by = String((req.body && req.body.by) || '').trim().slice(0, 40) || (isSuper(req) ? 'Super Admin' : 'an admin');

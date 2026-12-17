@@ -908,6 +908,8 @@ Order place karun?`);
       require('../core/customerGroup').start(this);
       // Every dealer customer in their own group: linked, or made, 15 a day (core/autoGroup, 15 Dec).
       require('../core/autoGroup').start(this);
+      // Priority customers: their orders and hand-offs told to the admins (core/priorityCustomers, 17 Dec).
+      require('../core/priorityCustomers').start(this);
     }
     // A cheque an agent sent: looked for on the portal while accounts enter it.
     this.startChequeSubWatch();

@@ -94,6 +94,8 @@ const TOOLS = [
   ...require('./tools/creditException').TOOLS,
   // A brand's stock list PDF from the warehouse mail (core/stockLists).
   ...require('./tools/stockList').TOOLS,
+  // Orchestration on (agent/orchestrator): the way back to every tool when the router left one out.
+  ...(require('./orchestrator').mode() === 'on' ? [require('./orchestrator').openTool({ tool: require('langchain').tool, z })] : []),
 ];
 
 // EVERY TOOL, ONE LINE EACH, in the prompt (founder, 26 Sep: "agent should be
@@ -176,6 +178,8 @@ function build() {
       // The checkpoint keeps every message; this only shapes what is SENT, so
       // a question paused this morning still resumes with its history.
       memory.contextMiddleware({ createMiddleware, z }),
+      // Only the tools this message needs (agent/orchestrator; ORCHESTRATION=on).
+      require('./orchestrator').middleware({ createMiddleware }),
       // One silent model call is asked again, never left to eat the turn (agent/modelTimeout).
       require('./modelTimeout').middleware({ createMiddleware }, 'agent'),
     ],
@@ -221,7 +225,7 @@ function markPaused(chatId, paused) {
   sessions.set(chatId, { ...s, paused: Boolean(paused), at: Date.now() });
 }
 
-function configFor({ chatId, phone, customer, bot, message }) {
+function configFor({ chatId, phone, customer, bot, message, route }) {
   return {
     configurable: {
       // The message being answered, for the tools that need more than its
@@ -236,6 +240,8 @@ function configFor({ chatId, phone, customer, bot, message }) {
       phone,
       customer: customer || null,
       bot,
+      // The router's pick for this turn (agent/orchestrator); none = every tool.
+      route: route || null,
     },
     // Each tool call costs the model step, the tool step and the middleware's
     // own; ×2 ran the staff assistant out of steps long before its tool budget
@@ -345,6 +351,10 @@ const memoryShown = new Map();
 async function handle({ bot, chatId, phone, customer, text, message }) {
   const said = String(text || '').trim();
   if (!said) return { handled: false, reply: null };
+  // ORCHESTRATION (agent/orchestrator): which specialists' tools this message needs, asked while the rest is gathered.
+  const orch = require('./orchestrator');
+  orch.startTurn(chatId);
+  const routeP = orch.route({ chatId, said: message && typeof message.body === 'string' && message.body.trim() ? message.body : said, message }).catch(() => null);
   // Their own words, not the notes in front of them.
   const fresh = freshOnGreeting(chatId, message && typeof message.body === 'string' ? message.body : said);
   // A "hi": the conversation before it is written down as an episode first, so this fresh one remembers it (core/memory).
@@ -377,7 +387,8 @@ async function handle({ bot, chatId, phone, customer, text, message }) {
     message && message._teamSaid
       ? `[THIS MESSAGE WAITED FOR OUR SALESPERSON. YOU AND THEY ARE ONE TEAM. They already told this customer:\n${message._teamSaid}\nThat stands: do not repeat it, contradict it, or do again what they promised (no second price, order, bill or "I will check"). ${message._open ? 'Answer only what is still open: ' + message._open + '.' : 'Answer only what they have not covered.'} It is NOT a yes to any earlier question of yours: book, place, confirm or punch nothing from it. Never say you are a bot taking over or that our person went quiet.]\n`
       : '';
-  return await run({ bot, chatId, phone, customer, message }, { messages: [{ role: 'user', content: remembered + group + late + team + learned + pickNote + said }] }, 'turn');
+  const route = await routeP;
+  return await run({ bot, chatId, phone, customer, message, route }, { messages: [{ role: 'user', content: remembered + group + late + team + learned + pickNote + said }] }, 'turn');
 }
 
 // THE SPECIALIST HAS ANSWERED.
@@ -495,6 +506,13 @@ async function run(who, input, what, opts = {}) {
 
   const messages = (out && out.messages) || [];
   const calls = messages.filter((m) => (m.getType ? m.getType() : '') === 'tool').map((m) => m.name);
+  // The router's pick against the tools this turn really used (agent/orchestrator, shadow or on).
+  if (who.route) {
+    let lastHuman = -1;
+    messages.forEach((m, i) => { if ((m.getType ? m.getType() : '') === 'human') lastHuman = i; });
+    const used = [...new Set(messages.slice(lastHuman + 1).filter((m) => (m.getType ? m.getType() : '') === 'tool').map((m) => m.name))];
+    require('./orchestrator').record({ chatId: who.chatId, route: who.route, used, allCount: TOOLS.length });
+  }
 
   const stop = pausedAt(out);
   markPaused(who.chatId, Boolean(stop));
@@ -894,4 +912,4 @@ function textOf(msg) {
 
 const isGreetingOnly = (text) => GREETING_ONLY.test(String(text || ''));
 
-module.exports = { _secondLookAtSilence: secondLookAtSilence, _statusFromFacts: statusFromFacts, handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, noteFailure, noteSuccess: () => { lastFailure = null; }, modelDown, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _dueAmountSaid: dueAmountSaid, _notedNotMissing: notedNotMissing, _checkReply: checkReply, _askedNow: askedNow, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };
+module.exports = { _TOOLS: TOOLS, _secondLookAtSilence: secondLookAtSilence, _statusFromFacts: statusFromFacts, handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, noteFailure, noteSuccess: () => { lastFailure = null; }, modelDown, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _dueAmountSaid: dueAmountSaid, _notedNotMissing: notedNotMissing, _checkReply: checkReply, _askedNow: askedNow, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };

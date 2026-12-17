@@ -25,13 +25,14 @@ export default function CustomerGroups({ dashKey }) {
   return (
     <div className="space-y-4">
       <div className="inline-flex rounded-md border bg-background p-0.5" role="tablist" aria-label="Customer groups">
-        {[['groups', 'Groups', LayoutList], ['queue', 'Queue', ListOrdered], ['defaults', 'New group settings', Settings2]].map(([k, l, I]) => (
+        {/* The Queue tab is gone (founder, 17 Dec: 'delete all the queue tab on dashboard for group'; automatic groups are off). */}
+        {[['groups', 'Groups', LayoutList], ['defaults', 'New group settings', Settings2]].map(([k, l, I]) => (
           <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={cn('inline-flex items-center gap-1.5 rounded-[4px] px-3 py-1 text-xs font-medium transition-colors duration-150 cursor-pointer', tab === k ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground')}>
             <I className="h-3.5 w-3.5" />{l}
           </button>
         ))}
       </div>
-      {tab === 'groups' ? <Groups req={req} /> : tab === 'queue' ? <Queue req={req} /> : <div className="max-w-2xl"><Defaults req={req} /></div>}
+      {tab === 'groups' ? <Groups req={req} /> : <div className="max-w-2xl"><Defaults req={req} /></div>}
     </div>
   );
 }

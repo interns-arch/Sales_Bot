@@ -492,6 +492,27 @@ function mountDashboard(app, bots = {}) {
     }
   });
   // THE AUTO-GROUP QUEUE (core/autoGroup; founder, 17 Dec): what waits, the next batch, the groups made; and a new order.
+  // CUSTOMER MEMORY (founder, 17 Dec): each chat's profile (editable, every version kept) and its episodes (core/memory).
+  app.get('/api/memory/chats', guard, async (req, res) => {
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const qd = q.replace(/\D/g, '');
+    const all = await require('../core/chatLog').historyChats({ limit: 5000 }).catch(() => []);
+    const rows = all.filter((c) => !q || String(c.name || '').toLowerCase().includes(q) || (qd.length >= 4 && String(c.key).includes(qd)) || String(c.key).toLowerCase().includes(q)).slice(0, 40);
+    res.json({ rows: rows.map((c) => ({ key: c.key, name: c.name || '', group: c.group, count: c.count, at: c.at })) });
+  });
+  app.get('/api/memory/chat', guard, async (req, res) => {
+    const key = String(req.query.key || '').trim();
+    if (!key) return res.status(400).json({ error: 'No chat chosen.' });
+    const m = require('../core/memory');
+    const [p, eps, hist, n] = await Promise.all([m.profile.get(key), m.store.recentEpisodes(key, 40), m.store.profileHistory(key, 20), m.store.countEpisodes(key)]);
+    res.json({ key, profile: p.profile, locked: p.locked, updatedAt: p.updatedAt, updatedBy: p.updatedBy, episodes: eps, episodeCount: n, history: hist, fields: Object.fromEntries(Object.entries(m.profile.FIELDS).map(([k, v]) => [k, { list: v[0] === 'list', max: v[1], about: v[2] }])), on: { episodes: m.episodes.on(), recall: m.on(), profile: m.profile.on() } });
+  });
+  app.put('/api/memory/chat', guard, express.json({ limit: '16kb' }), async (req, res) => {
+    const b = req.body || {};
+    const out = await require('../core/memory').profile.edit(String(b.key || ''), b.patch || {}, { by: isSuper(req) ? 'Super Admin' : 'an admin', unlock: Array.isArray(b.unlock) ? b.unlock : [] });
+    if (out.error) return res.status(400).json(out);
+    res.json(out);
+  });
   // PRIORITY CUSTOMERS (founder, 17 Dec): the top-100 list; admins told of their orders and hand-offs (core/priorityCustomers).
   app.get('/api/priority-customers', guard, (req, res) => res.json({ max: require('../core/priorityCustomers').MAX, list: require('../core/priorityCustomers').list(), alerts: String(process.env.PRIORITY_ALERTS || 'on').toLowerCase() !== 'off' }));
   app.get('/api/priority-customers/search', guard, (req, res) => {

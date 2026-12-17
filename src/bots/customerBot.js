@@ -910,6 +910,8 @@ Order place karun?`);
       require('../core/autoGroup').start(this);
       // Priority customers: their orders and hand-offs told to the admins (core/priorityCustomers, 17 Dec).
       require('../core/priorityCustomers').start(this);
+      // Long memory: finished conversations written down as episodes, and each customer's profile (core/memory, 17 Dec).
+      require('../core/memory').start();
     }
     // A cheque an agent sent: looked for on the portal while accounts enter it.
     this.startChequeSubWatch();

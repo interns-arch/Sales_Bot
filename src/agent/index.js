@@ -340,11 +340,24 @@ function statusFromFacts(messages, chatId) {
   return t('Your orders:\n', 'Aapke orders ka status:\n') + list.slice(0, 5).map(one).join('\n');
 }
 
+// Which session of a chat has had its long memory (core/memory) put in front of it.
+const memoryShown = new Map();
 async function handle({ bot, chatId, phone, customer, text, message }) {
   const said = String(text || '').trim();
   if (!said) return { handled: false, reply: null };
   // Their own words, not the notes in front of them.
-  freshOnGreeting(chatId, message && typeof message.body === 'string' ? message.body : said);
+  const fresh = freshOnGreeting(chatId, message && typeof message.body === 'string' ? message.body : said);
+  // A "hi": the conversation before it is written down as an episode first, so this fresh one remembers it (core/memory).
+  if (fresh) await require('../core/memory').episodes.onGreeting(require('../core/memory').keyFor(chatId, phone));
+  // EARLIER CONVERSATIONS AND THIS CUSTOMER'S PROFILE (core/memory, founder 17 Dec): long memory beside the session's own.
+  // Once per session (its thread): every message stays in the thread, so the block sent on every turn would sit in the
+  // window twenty times over.
+  const thread = threadOf(chatId);
+  const remembered = memoryShown.get(chatId) === thread ? '' : await require('../core/memory').block(chatId, { phone, said });
+  if (remembered) {
+    memoryShown.set(chatId, thread);
+    if (memoryShown.size > 5000) memoryShown.delete(memoryShown.keys().next().value);
+  }
   // What the bot has been taught (core/learning): the words in this message, the lessons.
   const learned = (await require('../core/convo/live').contextBlock(chatId)) + require('../core/convo/live').askPersonRule() + (await require('../core/learning').promptBlock(said).catch(() => ''));
   // A SERIAL NUMBER FROM THE OPTIONS LIST JUST SHOWN (founder, 19 Oct;
@@ -364,7 +377,7 @@ async function handle({ bot, chatId, phone, customer, text, message }) {
     message && message._teamSaid
       ? `[THIS MESSAGE WAITED FOR OUR SALESPERSON. YOU AND THEY ARE ONE TEAM. They already told this customer:\n${message._teamSaid}\nThat stands: do not repeat it, contradict it, or do again what they promised (no second price, order, bill or "I will check"). ${message._open ? 'Answer only what is still open: ' + message._open + '.' : 'Answer only what they have not covered.'} It is NOT a yes to any earlier question of yours: book, place, confirm or punch nothing from it. Never say you are a bot taking over or that our person went quiet.]\n`
       : '';
-  return await run({ bot, chatId, phone, customer, message }, { messages: [{ role: 'user', content: group + late + team + learned + pickNote + said }] }, 'turn');
+  return await run({ bot, chatId, phone, customer, message }, { messages: [{ role: 'user', content: remembered + group + late + team + learned + pickNote + said }] }, 'turn');
 }
 
 // THE SPECIALIST HAS ANSWERED.

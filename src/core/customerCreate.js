@@ -2053,9 +2053,7 @@ function takeStampedGps(form, look) {
 }
 
 // The code to the customer's number (core/phoneOtp): on unless PHONE_OTP=off.
-// PORTAL_CUSTOMER_OTP=on (17 Dec) turns the step on with the Dealer Portal's OTP, whatever PHONE_OTP says.
 function otpOn() {
-  if (require('./phoneOtp').portalOn()) return true;
   return (process.env.PHONE_OTP || 'on').trim().toLowerCase() !== 'off';
 }
 
@@ -2064,9 +2062,7 @@ function codeTrouble(r, phone) {
   const otp = require('./phoneOtp');
   if (r.wrong) return otp.wrongNumber(phone);
   if (r.tooMany) return `Is number pe ${otp.MAX_SENDS} code ja chuke hain. Customer ka sahi WhatsApp number bhejiye (10 digit).`;
-  if (r.wait && require('./phoneOtp').portalOn()) return `OTP abhi bheja hai — ${r.wait} second ruk kar "dobara bhejo" likhiye.`;
   if (r.wait) return `Code abhi bheja hai — ${r.wait} second ruk kar "dobara bhejo" likhiye.`;
-  if (require('./phoneOtp').portalOn()) return 'Abhi customer ko OTP nahi ja paaya — thodi der mein customer ka number dobara bhejiye.';
   return 'Abhi customer ko code nahi ja paaya — thodi der mein customer ka number dobara bhejiye.';
 }
 
@@ -2085,7 +2081,7 @@ async function answerCode(form, m, said, t) {
   // A NEW NUMBER at the code step: the agent is correcting it — sent like the first one.
   const num = said.replace(/[\s-]/g, '').match(/(?<!\d)(?:\+?91)?([6-9]\d{9})(?!\d)/);
   // A code next to a number ("4821, number 98765 00001") is the code; the same number again is "send it again".
-  const codeToo = otp.codeIn(said.replace(/\+?\d[\d\s-]{8,}\d/g, ' '), form.otp && form.otp.portal ? 'any' : 4);
+  const codeToo = otp.codeIn(said.replace(/\+?\d[\d\s-]{8,}\d/g, ' '));
   const again = num && form.otp && '91' + num[1] === form.otp.to;
   if (num && !codeToo && !again) {
     backTo();
@@ -2099,18 +2095,16 @@ async function answerCode(form, m, said, t) {
     }
     return re();
   }
-  const c = codeToo ? await otp.check(form, codeToo[1]) : null;
-  if (c && c.down) return { reply: 'Abhi OTP check nahi ho paaya — thodi der mein OTP dobara likhiye.', done: false, form };
+  const c = codeToo ? otp.check(form, codeToo[1]) : null;
   if (c && c.ok) {
     const next = advance(form, t);
     if (next.reply) next.reply = '✅ Customer ka number verify ho gaya.\n\n' + next.reply;
     return next;
   }
-  const W = form.otp && form.otp.portal ? 'OTP' : 'code';
-  if (c && c.wrong) return { reply: `Ye ${W} galat hai — ${c.left} try baaki. Customer se ${W} dobara poochkar likhiye.`, done: false, form };
+  if (c && c.wrong) return { reply: `Ye code galat hai — ${c.left} try baaki. Customer se code dobara poochkar likhiye.`, done: false, form };
   if ((c && (c.expired || c.locked)) || again || otp.RESEND.test(said)) {
     const r = await otp.send(form, form.otp.to);
-    if (r.sent) return re(c && c.locked ? `${W} 3 baar galat — naya ${W} bheja hai.` : c && c.expired ? `${W} ka time nikal gaya — naya ${W} bheja hai.` : `Naya ${W} bheja hai.`);
+    if (r.sent) return re(c && c.locked ? 'Code 3 baar galat — naya code bheja hai.' : c && c.expired ? 'Code ka time nikal gaya — naya code bheja hai.' : 'Naya code bheja hai.');
     const to = form.otp.to;
     if (r.wrong || r.tooMany) backTo();
     return { reply: codeTrouble(r, to), done: false, form };

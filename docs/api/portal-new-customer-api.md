@@ -14,7 +14,7 @@ The same address and key as the order status API.
 ```
 POST http://52.66.83.8:3011/api/portal/new-customer
 Content-Type: application/json
-x-api-key: <the key Cartrends gives you>
+x-api-key: <the key Cartrends gives you — written in the copy sent to the portal team, never in git>
 ```
 
 ## Body

@@ -512,6 +512,16 @@ function takes(bot, m) {
   // (agent/tools/staffApprovals): it is not caught by a pattern first.
   // A universal discount's OK / NO (BLK-…, core/bulkRules) is decided by the desk at once, like a button.
   if (/\bBLK-[A-Z0-9]+\b/i.test(body) && require('../core/customerCreate').readDecision(body)) return false;
+  // THE CUSTOMER'S CODE goes straight to the account form (5 Dec), for every staff number — also with the order tools
+  // on for everyone (STAFF_AGENT_TOOLS=true): a bare "4821" given to the model can be read as a part number and the
+  // form stalls (founder, 17 Dec: "after otp bot ask next question don't stuck"). So can "dobara bhejo" or a
+  // corrected number at that step. Anything else still reaches the agent.
+  const cc = require('../core/customerCreate');
+  const form = cc.pending(m.chatId);
+  if (form && !form.gstCheck && !form.summaryAsk && !form.summaryEdit && (cc.FIELDS[form.idx] || {}).key === 'phoneOtp') {
+    const otp = require('../core/phoneOtp');
+    if (otp.codeIn(body) || otp.RESEND.test(body) || /(?<!\d)(?:91)?[6-9]\d{9}(?!\d)/.test(body.replace(/[\s+-]/g, ''))) return false;
+  }
   if (orderToolsFor(m.from)) return true;
   // A NUMBER PICKED FROM THE LIST WE JUST SHOWED goes straight to the desk,
   // which holds that list (9 Oct, live, Pratik: "3" under three Sea Hawk
@@ -520,15 +530,7 @@ function takes(bot, m) {
   if (pickFromList(m.chatId, body)) return false;
   // An approval, or a command naming a request: the desk decides it at once.
   if (/\b(ORD|DSC|WA|SO|ENQ)-[A-Z0-9]{3,}\b/i.test(body)) return false;
-  const cc = require('../core/customerCreate');
   if (cc.isApprover(p) && APPROVAL_WORDS.test(body)) return false;
-  // THE CUSTOMER'S CODE goes straight to the account form (5 Dec): a bare "4821" given to the model can be read as a
-  // part number. So can "dobara bhejo" or a corrected number at that step. Anything else still reaches the agent.
-  const form = cc.pending(m.chatId);
-  if (form && !form.gstCheck && !form.summaryAsk && !form.summaryEdit && (cc.FIELDS[form.idx] || {}).key === 'phoneOtp') {
-    const otp = require('../core/phoneOtp');
-    if (otp.codeIn(body) || otp.RESEND.test(body) || /(?<!\d)(?:91)?[6-9]\d{9}(?!\d)/.test(body.replace(/[\s+-]/g, ''))) return false;
-  }
   return true;
 }
 

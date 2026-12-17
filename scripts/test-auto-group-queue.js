@@ -84,6 +84,32 @@ const check = (name, ok, got) => {
   out = await ag.runQueue({}, { now });
   check('after the pause: both made, in queue order', out.join() === '9041,8438', out);
 
+  console.log('\n[make group by hand, and why]');
+  const st5 = store.load();
+  st5.customerGroups = {};
+  st5.customerGroups[7001] = { failed: 'group not made (HTTP 429): too many requests', failedAt: Date.now(), tries: 3, retry: { firm: 'Hand One', answers: { phone: '9811100005' } } };
+  st5.autoGroups.queue = [{ accountId: 7001, name: 'Hand One', phone: '9811100005', from: 'Sales Invoice', at: Date.now() }, { accountId: 7002, name: 'Hand Two', phone: '9811100006', from: 'field sales', at: Date.now() }];
+  st5.customerGroupsPausedUntil = Date.now() + 3600e3;
+  store.save();
+  v = ag.queueView(now);
+  check('why: the last failure in plain words, then the pause', /Not made: WhatsApp said too many new groups/.test(v.queue[0].why) && /tried 3 times/.test(v.queue[0].why) && /Paused until/.test(v.queue[0].why), v.queue[0].why);
+  check('why: no backend words (429, HTTP, JSON)', !/429|HTTP|\{|error/i.test(v.queue.map((x) => x.why).join(' ')), v.queue.map((x) => x.why));
+  cg.create = async () => ({ failed: 'group not made (HTTP 429): too many requests' });
+  ag._bot = {};
+  let m = await ag.makeOne(7001, 'test');
+  check('make group, WhatsApp says no → not made, plain why, stays in the queue', m.ok && !m.made && m.why === 'WhatsApp said too many new groups from the group number' && ag.queueView(now).queue.length === 2, m);
+  cg.create = async (b, o) => ({ groupId: '120363777' + o.accountId });
+  m = await ag.makeOne(7002, 'test');
+  check('make group works even while paused → made, out of the queue, in the made list', m.made && ag.queueView(now).queue.map((x) => x.accountId).join() === '7001' && ag.queueView(now).made[0].accountId === 7002, { m, q: ag.queueView(now).queue });
+  check('not in the queue → a plain error', (await ag.makeOne(55555)).error === 'This customer is not in the queue any more.');
+  const st6 = store.load();
+  delete st6.customerGroupsPausedUntil;
+  st6.autoGroups.queue = [1, 2, 3, 4].map((i) => ({ accountId: 300 + i, name: 'Q' + i, phone: '98222222' + i + '0' }));
+  st6.autoGroups.made = {};
+  store.save();
+  v = ag.queueView(now);
+  check('why without a failure: the next ones within 5 minutes, the rest their turn', v.queue[0].why === 'Next: made within 5 minutes.' && /Waiting its turn: number 4, 3 groups a day/.test(v.queue[3].why), v.queue.map((x) => x.why));
+
   console.log(fails ? `\n${fails} FAILED` : '\nall passed');
   process.exit(fails ? 1 : 0);
 })().catch((e) => {

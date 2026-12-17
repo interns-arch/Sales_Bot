@@ -499,6 +499,14 @@ function mountDashboard(app, bots = {}) {
     if (r.error) return res.status(400).json({ ok: false, error: r.error });
     res.json({ ok: true, ...require('../core/autoGroup').queueView() });
   });
+  // "Make group" on one customer in the queue (17 Dec): tried now; the answer says made or why not.
+  app.post('/api/customer-groups/queue/:id/make', guard, async (req, res) => {
+    const ag = require('../core/autoGroup');
+    const r = await ag.makeOne(req.params.id, isSuper(req) ? 'Super Admin' : 'an admin').catch((e) => ({ ok: false, error: 'The group could not be made just now.', _e: String((e && e.message) || e) }));
+    if (r._e) require('../store').log('auto-group', 'make group: ' + r._e.slice(0, 120));
+    if (!r.ok) return res.status(409).json({ ok: false, error: r.error });
+    res.json({ ok: true, made: r.made, name: r.name, why: r.why || null, ...ag.queueView() });
+  });
   // "Try now": the WhatsApp-limit pause lifted and the queue run at once (17 Dec).
   app.post('/api/customer-groups/queue/try-now', guard, (req, res) => {
     const r = require('../core/autoGroup').tryNow(isSuper(req) ? 'Super Admin' : 'an admin');

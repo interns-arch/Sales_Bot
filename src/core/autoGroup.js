@@ -281,6 +281,24 @@ async function runQueue(bot, { now = Date.now() } = {}) {
   return out;
 }
 
+// WHY A GROUP WAS NOT MADE, in plain words for the dashboard (founder, 17 Dec: "why it still not make").
+function plainWhy(failed) {
+  const w = String(failed || '');
+  if (!w) return '';
+  if (require('./customerGroup').limited(w)) return 'WhatsApp said too many new groups from the group number';
+  if (/channel|authori[sz]ation|not connected|401|403/i.test(w)) return 'the group number is not connected on Whapi';
+  if (/timeout|ETIMEDOUT|ECONN|socket/i.test(w)) return 'Whapi did not answer in time';
+  if (/participant|member|invalid.*phone|not.*whatsapp/i.test(w)) return "WhatsApp refused the members' numbers";
+  return 'WhatsApp did not make it';
+}
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const istClock = (t) => {
+  const d = ist(t);
+  const h = d.getUTCHours();
+  return `${h % 12 || 12}:${String(d.getUTCMinutes()).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
+};
+const istWhen = (t, now = Date.now()) => (dayOf(t) === dayOf(now) ? 'today ' : `${ist(t).getUTCDate()} ${MON[ist(t).getUTCMonth()]}, `) + istClock(t);
+
 // THE QUEUE ON THE DASHBOARD (founder, 17 Dec: "i want to see how much group are till in queue and who made it in
 // dashboard customer group tab where i can priortize queue customer who made on next 15 batch by drag and drop to top").
 // -> { on, perDay, madeToday, leftToday, working, queue: [{ …, nextBatch }], made: [newest first, 7 days] }
@@ -303,7 +321,19 @@ function queueView(now = Date.now()) {
   const queue = r.queue.map((q, i) => {
     const g = cgAll[q.accountId];
     const stuck = !!(g && !g.groupId && cg.limited(g.failed));
-    return { accountId: Number(q.accountId), name: q.name || '', phone: q.phone || null, from: q.from || null, at: q.at || null, pos: i + 1, nextBatch: i < batch, stuck, tries: stuck ? g.tries || 0 : 0 };
+    const failedBefore = !!(g && !g.groupId && g.failed);
+    // Why it waits: what stopped the last try, then what it waits for now.
+    const last = failedBefore ? `Not made: ${plainWhy(g.failed)} — tried ${g.tries || 1} time${(g.tries || 1) === 1 ? '' : 's'}, last ${istWhen(g.failedAt || now, now)}.` : '';
+    const wait = !on()
+      ? 'Automatic groups are switched off.'
+      : paused
+        ? `Paused until ${istWhen(paused, now)}.`
+        : i >= batch
+          ? `Waiting its turn: number ${i + 1}, ${perDay()} groups a day.`
+          : !working
+            ? 'Next batch: groups are made from 9 am to 9 pm.'
+            : 'Next: made within 5 minutes.';
+    return { accountId: Number(q.accountId), name: q.name || '', phone: q.phone || null, from: q.from || null, at: q.at || null, pos: i + 1, nextBatch: i < batch, stuck, tries: failedBefore ? g.tries || 0 : 0, why: [last, wait].filter(Boolean).join(' ') };
   });
   // Groups made before the log existed (15–17 Dec): from what was looked at, named from the customer-group record.
   const logged = new Set((r.madeLog || []).map((x) => String(x.accountId)));
@@ -324,6 +354,50 @@ function tryNow(by = 'dashboard') {
   store.log('auto-group', `try now pressed by ${by}`);
   runQueue(bot).catch((e) => store.log('auto-group', 'try now: ' + String((e && e.message) || e).slice(0, 100)));
   return { ok: true, started: true };
+}
+
+// "MAKE GROUP" on one customer, from the dashboard (founder, 17 Dec): tried now, whatever the pause or the day's count
+// (an admin asked, as "iska group bana do"). Made -> out of the queue, counted today. Not made -> stays, and why.
+// -> { ok, made, name, groupId? , why? }
+let makingOne = false;
+async function makeOne(accountId, by = 'dashboard', now = Date.now()) {
+  const bot = module.exports._bot;
+  const r = root();
+  const i = r.queue.findIndex((q) => Number(q.accountId) === Number(accountId));
+  if (i < 0) return { ok: false, error: 'This customer is not in the queue any more.' };
+  if (!bot) return { ok: false, error: 'Groups cannot be made from here right now.' };
+  if (makingOne || running) return { ok: false, error: 'A group is being made just now. Try again in a minute.' };
+  const q = r.queue[i];
+  makingOne = true;
+  try {
+    if (require('./groupCustomer').groupFor(q.accountId)) {
+      r.queue.splice(i, 1);
+      store.save();
+      return { ok: true, made: false, name: q.name, why: 'It already has a group, linked meanwhile. Taken out of the queue.' };
+    }
+    store.log('auto-group', `${q.name} (${q.accountId}): make group pressed by ${by}`);
+    const res = await require('./customerGroup').create(bot, { accountId: q.accountId, firm: q.name, answers: { phone: q.phone }, branchId: q.branchId || null });
+    const k = r.queue.findIndex((x) => Number(x.accountId) === Number(q.accountId));
+    if (res && res.groupId) {
+      if (k >= 0) r.queue.splice(k, 1);
+      const today = dayOf(now);
+      r.made[today] = (r.made[today] || 0) + 1;
+      r.greeted[String(res.groupId)] = Date.now();
+      r.seen[q.accountId] = { at: Date.now(), result: 'made' };
+      r.madeLog.push({ accountId: Number(q.accountId), name: q.name, phone: q.phone || null, from: (q.from || '') + ' · made by hand', queuedAt: q.at || null, at: Date.now(), groupId: String(res.groupId) });
+      store.save();
+      store.log('auto-group', `${q.name} (${q.accountId}): group made by hand (${by})`);
+      return { ok: true, made: true, name: q.name, groupId: String(res.groupId) };
+    }
+    if (res && res.skipped === 'already has a group') {
+      if (k >= 0) r.queue.splice(k, 1);
+      store.save();
+      return { ok: true, made: false, name: q.name, why: 'It already has a group. Taken out of the queue.' };
+    }
+    return { ok: true, made: false, name: q.name, why: plainWhy((res && (res.failed || res.skipped)) || '') || 'WhatsApp did not make it' };
+  } finally {
+    makingOne = false;
+  }
 }
 
 // A NEW ORDER for the queue, from the dashboard: the account ids in the order wanted. One queued meanwhile and not in
@@ -412,4 +486,4 @@ function start(bot) {
   if (t.unref) t.unref();
 }
 
-module.exports = { consider, fromText, isFieldSales, runQueue, queueView, reorder, adoptLimited, tryNow, backfill, start, dummyPhone, _bot: null, _gapMs: 60 * 1000, _setGroups: (byPhone) => { groups = { at: Date.now(), byPhone }; }, _ist: { dayOf, hourOf } };
+module.exports = { consider, fromText, isFieldSales, runQueue, queueView, reorder, adoptLimited, tryNow, makeOne, plainWhy, backfill, start, dummyPhone, _bot: null, _gapMs: 60 * 1000, _setGroups: (byPhone) => { groups = { at: Date.now(), byPhone }; }, _ist: { dayOf, hourOf } };

@@ -536,6 +536,18 @@ function Queue({ req }) {
   };
   const batch = d ? (d.batchToday ? d.leftToday : d.perDay) : 15;
   const stuckN = list.filter((x) => x.stuck).length;
+  const [making, setMaking] = useState(null);
+  const makeNow = async (x) => {
+    if (!confirm(`Make the WhatsApp group for ${x.name || 'account ' + x.accountId} now?`)) return;
+    setMaking(x.accountId); setErr(''); setMsg('');
+    try {
+      const j = await req(`/api/customer-groups/queue/${x.accountId}/make`, { method: 'POST' });
+      setD(j); setList(j.queue);
+      if (j.made) setMsg(`Group made for ${j.name}. The invite link has been sent.`);
+      else setErr(`${j.name}: not made — ${j.why}.`.replace(/\.\.$/, '.'));
+    } catch (e) { setErr(e.message); }
+    setMaking(null);
+  };
   const tryNow = async () => {
     if (!confirm('Try making the next group now? If WhatsApp still says no, the bot waits another 24 hours.')) return;
     setSaving(true); setErr(''); setMsg('');
@@ -599,15 +611,17 @@ function Queue({ req }) {
                       onDragLeave={() => setOver((o) => (o === i ? null : o))}
                       onDrop={(e) => { e.preventDefault(); const f = drag; setDrag(null); setOver(null); move(f, i); }}
                       onDragEnd={() => { setDrag(null); setOver(null); }}
-                      className={cn('group flex items-center gap-2 border-b border-border/70 px-2 py-2 transition-colors duration-100', drag === i && 'opacity-40', over === i && drag != null && drag !== i && (drag > i ? 'border-t-2 border-t-primary' : 'border-b-2 border-b-primary'), first ? 'bg-ok-bg/40' : '')}
+                      className={cn('group flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-border/70 px-2 py-2 transition-colors duration-100', drag === i && 'opacity-40', over === i && drag != null && drag !== i && (drag > i ? 'border-t-2 border-t-primary' : 'border-b-2 border-b-primary'), first ? 'bg-ok-bg/40' : '')}
                     >
                       <span className={cn('grid h-7 w-6 shrink-0 place-items-center text-muted-foreground', !t && !saving ? 'cursor-grab active:cursor-grabbing' : 'opacity-30')} aria-hidden><GripVertical className="h-4 w-4" /></span>
                       <span className={cn('num grid h-6 min-w-6 shrink-0 place-items-center rounded-full px-1.5 text-[11px] font-semibold', first ? 'bg-ok text-white' : 'bg-muted text-muted-foreground')}>{i + 1}</span>
                       <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-1.5"><span className="truncate text-[13.5px] font-medium">{x.name || 'Account ' + x.accountId}</span>{x.stuck ? <Badge variant="secondary" className="shrink-0 bg-wait-bg px-1.5 py-0 text-[10px] text-wait" title={`Tried ${x.tries} time(s); WhatsApp said too many new groups`}>not made · WhatsApp limit</Badge> : null}</span>
-                        <span className="block truncate text-[11.5px] text-muted-foreground">Account {x.accountId}{x.phone ? ' · ' + fmtPhone(x.phone) : ''}{x.from && !x.stuck ? ' · ' + x.from : ''}{x.stuck ? ` · tried ${x.tries} time${x.tries === 1 ? '' : 's'}` : ''}{x.at ? ' · waiting since ' + ago(x.at) : ''}</span>
+                        <span className="block truncate text-[13.5px] font-medium" title={x.name}>{x.name || 'Account ' + x.accountId}</span>
+                        <span className="block truncate text-[11.5px] text-muted-foreground">Account {x.accountId}{x.phone ? ' · ' + fmtPhone(x.phone) : ''}{x.from && !x.stuck ? ' · ' + x.from : ''}{x.at ? ' · waiting since ' + ago(x.at) : ''}</span>
                       </span>
+                      <Button variant="outline" size="sm" className="h-7 shrink-0 px-2 text-[11.5px]" disabled={saving || making != null} onClick={() => makeNow(x)} title="Try to make this customer's group now">{making === x.accountId ? <Loader2 className="animate-spin" /> : <Plus />}Make group</Button>
                       {i > 0 ? <Button variant="ghost" size="sm" className="h-7 shrink-0 px-2 text-[11.5px] opacity-70 group-hover:opacity-100" disabled={saving} onClick={() => move(i, 0, `${x.name || x.accountId} is first now.`)} title="Make this group next"><ChevronsUp />To top</Button> : <Badge variant="secondary" className="shrink-0 text-[10px]">next</Badge>}
+                      {x.why ? <span className={cn('basis-full pl-[62px] pr-2 text-[11.5px] leading-snug', x.stuck ? 'text-wait' : 'text-faint')}>{x.why}</span> : null}
                     </div>
                     {cut ? <div className="flex items-center gap-2 bg-muted/60 px-3 py-1 text-[11px] font-medium text-muted-foreground"><span className="h-px flex-1 bg-border" />above: {d.batchToday ? 'made today' : d.pausedUntil ? 'first batch after the pause' : 'next batch'} · below: later<span className="h-px flex-1 bg-border" /></div> : null}
                   </div>

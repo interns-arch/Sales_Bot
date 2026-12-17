@@ -78,7 +78,7 @@ const ig = require('../src/core/invoiceGroup');
   r = await retry.runOnce(bot);
   check('back up: all 4 sent in one round', r.sent === 4 && retry.list().length === 0, { r, left: retry.list() });
   const now = calls.slice(mark);
-  check('dispatched text posted to its group', now.some((c) => c.to === 'wag-120363431775218092@whapi' && /dispatch ho gaya/.test(c.text || '')), now);
+  check('dispatched text posted to its group', now.some((c) => c.to === 'wag-120363431775218092@whapi' && /dispatch ho gaya/.test(c.text || c.caption || '')), now); // the bill with the line as its caption (17 Dec)
   check('delivered + signed bill posted', now.some((c) => c.to === 'wag-120363413149871315@whapi' && /deliver ho gaya/.test(c.text || '')) && now.some((c) => c.to === 'wag-120363413149871315@whapi' && /Signed bill/.test(c.caption || '')));
   check('bill PDF posted to the customer group', now.some((c) => c.to === 'wag-120363421293979801@whapi' && /5383/.test(c.name || '')));
   check('Sales Invoice copy posted', now.some((c) => /120363430505171361/.test(c.to) && /5373/.test(c.name || '')));

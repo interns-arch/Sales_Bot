@@ -45,7 +45,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const bot = { transport: {
     sendToChat: async (chat, text) => { out.push({ chat, text }); return 'id' + out.length; },
     sendImage: async (chat, buf, mime, caption) => { out.push({ chat, image: mime, caption }); return 'img'; },
-    sendDocument: async (chat, buf, name) => { out.push({ chat, doc: name }); return 'doc'; },
+    sendDocument: async (chat, buf, name, mime, caption) => { out.push({ chat, doc: name, text: caption || '' }); return 'doc'; },
     sendText: async (to, text) => { out.push({ to, text }); return 'txt'; },
     sendTemplate: async (to, name) => { out.push({ to, template: name }); return 'tpl'; },
   }, recordOutgoing: () => {} };
@@ -76,7 +76,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   out.length = 0;
   await post({ order_id: 6002, status: 'dispatched', transporter: 'Kuldeep', dispatched_at: now.slice(0, 19) });
   await wait(200);
-  check('dispatched: the customer is told, with the transporter', out.some((x) => /9810000002/.test(x.to || '') && /dispatch ho gaya/.test(x.text) && /Kuldeep/.test(x.text)), out);
+  check('dispatched: the customer is told, with the transporter', out.some((x) => /9810000002/.test(x.to || x.chat || '') && /dispatch ho gaya/.test(x.text) && /Kuldeep/.test(x.text)), out);
   check('...and the agent', out.some((x) => x.to === Z && /ABC Auto · Order 6002/.test(x.text)), out);
   out.length = 0;
   await post({ order_id: 6002, status: 'dispatched' });

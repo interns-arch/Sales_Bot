@@ -215,6 +215,14 @@ function lineFor(stage, s, extra = {}) {
   return `deliver ho gaya${bill}. Signed bill chahiye to yahan likhiye`;
 }
 
+// THE BILL GOES WITH THE DISPATCH MESSAGE (founder, 17 Dec: "now bot send bill with dispatch status"): the bill PDF with
+// the dispatch line as its caption, one message; no bill on the portal yet -> null, and the line goes as text.
+async function dispatchPdf(so, s) {
+  if (!s || !s.invoiceNo) return null;
+  return require('../integrations/dealerPortal').invoicePdf(so, { confirmedOnly: true }).catch(() => null);
+}
+const billFile = (so, s) => ['Bill', s.invoiceNo, '- Order', so].filter(Boolean).join(' ').replace(/[\\/:*?"<>|]+/g, ' ') + '.pdf';
+
 // To the customer: text inside 24 hours, otherwise the template carrying it. -> true when sent.
 // extra.firm: to the customer's AGENT — the line names the customer, and asks nothing of him.
 async function tellCustomer(bot, phone, so, stage, s, extra) {
@@ -226,7 +234,10 @@ async function tellCustomer(bot, phone, so, stage, s, extra) {
   try {
     if (esc.windowOpen && esc.windowOpen(phone)) {
       const text = (stage === 'dispatched' ? '🚚 ' : '✅ ') + (forAgent ? `${label} ${line}.` : `Aapka ${label} ${line}.`);
-      await bot.transport.sendText(phone, text);
+      const pdf = stage === 'dispatched' && !forAgent && bot.transport.sendDocument ? await dispatchPdf(so, s) : null;
+      const sentDoc = pdf ? await bot.transport.sendDocument(store.normPhone(phone) + '@cloud', pdf, billFile(so, s), 'application/pdf', text).catch(() => null) : null;
+      if (!sentDoc) await bot.transport.sendText(phone, text);
+      else store.log('order-updates', `SO ${so}: dispatched sent with the bill ${s.invoiceNo}`);
     } else if (bot.transport.sendTemplate) {
       await bot.transport.sendTemplate(phone, (process.env.ESCALATION_TEMPLATE || 'order_update').trim(), 'en', [
         { type: 'body', parameters: [{ type: 'text', text: label.slice(0, 60) }, { type: 'text', text: line.slice(0, 900) }] },
@@ -299,7 +310,12 @@ function deliveredText(so, d, odoo) {
 async function tellGroupDispatched(bot, group, so, s, extra = {}) {
   if (!bot || !bot.transport || !group) return false;
   const text = `🚚 Aapka Order ${so}${extra.odoo ? ' · SO ' + extra.odoo : ''} ${lineFor('dispatched', s, extra)}.`;
-  const id = await bot.transport.sendToChat(group, text).catch(() => null);
+  // An order document, so it passes a group taken over, as the bill and the SO do (founder, 7 Dec / 17 Dec).
+  const docs = (fn) => require('./takeover').asOrderDocs(fn);
+  const pdf = bot.transport.sendDocument ? await dispatchPdf(so, s) : null;
+  let id = pdf ? await docs(() => bot.transport.sendDocument(group, pdf, billFile(so, s), 'application/pdf', text)).catch(() => null) : null;
+  if (id) store.log('order-updates', `SO ${so}: dispatched sent with the bill ${s.invoiceNo}`);
+  if (!id) id = await docs(() => bot.transport.sendToChat(group, text)).catch(() => null);
   if (!id) {
     store.log('order-updates', `SO ${so}: dispatched NOT posted in the group ${group} — kept to post when the group number works`);
     require('./groupRetry').add('dispatched:' + so, 'dispatched', { group, so, s, extra }, `SO ${so}: dispatched message to ${group}`);

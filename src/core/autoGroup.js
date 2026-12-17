@@ -195,8 +195,38 @@ async function consider(c, from, { now = Date.now() } = {}) {
 
 // THE QUEUE, oldest first, while today's count allows and it is 9 am – 9 pm IST. -> the accounts made.
 let running = false;
+// THE CUSTOMERS WHATSAPP'S LIMIT STOPPED (17 Dec; core/customerGroup "limited"): every account whose group failed
+// with "too many requests" and has none yet joins the end of the queue, once — given up after 8 tries or not — so it
+// is seen on the dashboard, can be dragged up, and is made 15 a day after the pause. -> how many joined.
+const LIMIT_FROM = 'Not made yet — WhatsApp limit';
+function adoptLimited() {
+  const cg = require('./customerGroup');
+  const st = store.load();
+  const r = root();
+  const inQueue = new Set(r.queue.map((q) => String(q.accountId)));
+  const add = Object.entries(st.customerGroups || {})
+    .filter(([id, g]) => g && !g.groupId && g.retry && cg.limited(g.failed) && !inQueue.has(String(id)))
+    .filter(([id]) => !require('./groupCustomer').groupFor(Number(id) || id))
+    .sort((a, b) => (a[1].failedAt || 0) - (b[1].failedAt || 0));
+  for (const [id, g] of add) {
+    const a = g.retry.answers || {};
+    r.queue.push({ accountId: Number(id) || id, name: g.retry.firm, phone: a.phone || null, branchId: g.retry.branchId || null, from: LIMIT_FROM, at: g.failedAt || Date.now() });
+  }
+  if (add.length) {
+    store.save();
+    store.log('auto-group', `${add.length} customer(s) stopped by the WhatsApp limit put in the queue: ${add.map(([, g]) => g.retry.firm).slice(0, 5).join(', ')}${add.length > 5 ? ' …' : ''}`);
+  }
+  return add.length;
+}
+
 async function runQueue(bot, { now = Date.now() } = {}) {
-  if (running || !on() || !workingHours(now)) return [];
+  if (running || !on()) return [];
+  try {
+    adoptLimited();
+  } catch (e) {
+    store.log('auto-group', 'limit queue: ' + String((e && e.message) || e).slice(0, 100));
+  }
+  if (!workingHours(now) || require('./customerGroup').pausedUntil()) return [];
   running = true;
   const out = [];
   try {
@@ -222,6 +252,12 @@ async function runQueue(bot, { now = Date.now() } = {}) {
       // One group at a time, a gap between (Whapi answered "too many requests" on the 11th in a row).
       if (out.length && module.exports._gapMs) await new Promise((ok) => setTimeout(ok, module.exports._gapMs));
       const res = await require('./customerGroup').create(bot, { accountId: q.accountId, firm: q.name, answers: { phone: q.phone }, branchId: q.branchId || null });
+      // WhatsApp's limit again: it keeps its place at the top and nothing more is tried until the pause ends.
+      if (res && !res.groupId && require('./customerGroup').limited(res.failed)) {
+        store.log('auto-group', `${q.name} (${q.accountId}): WhatsApp limit — stays first, queue paused`);
+        store.save();
+        break;
+      }
       r.queue.shift();
       if (res && res.groupId) {
         r.made[today] = (r.made[today] || 0) + 1;
@@ -249,22 +285,45 @@ async function runQueue(bot, { now = Date.now() } = {}) {
 // dashboard customer group tab where i can priortize queue customer who made on next 15 batch by drag and drop to top").
 // -> { on, perDay, madeToday, leftToday, working, queue: [{ …, nextBatch }], made: [newest first, 7 days] }
 function queueView(now = Date.now()) {
+  try {
+    adoptLimited();
+  } catch (_) {
+    /* shown next time */
+  }
   const r = root();
   const today = dayOf(now);
   const madeToday = r.made[today] || 0;
   const leftToday = Math.max(0, perDay() - madeToday);
   const working = workingHours(now);
   // The next batch: what is still allowed today while it is 9 am – 9 pm, else the next morning's full count.
-  const batch = working && leftToday ? leftToday : perDay();
-  const queue = r.queue.map((q, i) => ({ accountId: Number(q.accountId), name: q.name || '', phone: q.phone || null, from: q.from || null, at: q.at || null, pos: i + 1, nextBatch: i < batch }));
+  const batch = working && leftToday && !require('./customerGroup').pausedUntil(now) ? leftToday : perDay();
+  const cgAll = store.load().customerGroups || {};
+  const cg = require('./customerGroup');
+  const paused = cg.pausedUntil(now);
+  const queue = r.queue.map((q, i) => {
+    const g = cgAll[q.accountId];
+    const stuck = !!(g && !g.groupId && cg.limited(g.failed));
+    return { accountId: Number(q.accountId), name: q.name || '', phone: q.phone || null, from: q.from || null, at: q.at || null, pos: i + 1, nextBatch: i < batch, stuck, tries: stuck ? g.tries || 0 : 0 };
+  });
   // Groups made before the log existed (15–17 Dec): from what was looked at, named from the customer-group record.
   const logged = new Set((r.madeLog || []).map((x) => String(x.accountId)));
   const groupsRec = store.load().customerGroups || {};
   const older = Object.entries(r.seen)
     .filter(([id, x]) => x && x.result === 'made' && !logged.has(String(id)) && now - x.at < 7 * DAY)
     .map(([id, x]) => ({ accountId: Number(id), name: (groupsRec[id] && (groupsRec[id].firm || groupsRec[id].name)) || '', from: null, at: x.at, groupId: (groupsRec[id] && groupsRec[id].groupId) || null }));
-  const made = [...(r.madeLog || []).filter((x) => x && now - x.at < 7 * DAY), ...older].sort((x, y) => y.at - x.at);
-  return { on: on(), perDay: perDay(), madeToday, leftToday, working, batchToday: working && leftToday > 0, queue, made };
+  const made = [...(r.madeLog || []).filter((x) => x && now - x.at < 7 * DAY), ...older].map((x, i) => [x, i]).sort((p, q) => q[0].at - p[0].at || q[1] - p[1]).map((p) => p[0]);
+  return { on: on(), perDay: perDay(), madeToday, leftToday, working, batchToday: working && leftToday > 0 && !paused, pausedUntil: paused || null, queue, made };
+}
+
+// "TRY NOW" on the dashboard: the pause lifted and the queue run at once (the top first; on a new "too many requests"
+// it pauses again). -> { ok, started }
+function tryNow(by = 'dashboard') {
+  const bot = module.exports._bot;
+  if (!bot) return { ok: false, error: 'the bot is not running here' };
+  require('./customerGroup').clearPause();
+  store.log('auto-group', `try now pressed by ${by}`);
+  runQueue(bot).catch((e) => store.log('auto-group', 'try now: ' + String((e && e.message) || e).slice(0, 100)));
+  return { ok: true, started: true };
 }
 
 // A NEW ORDER for the queue, from the dashboard: the account ids in the order wanted. One queued meanwhile and not in
@@ -353,4 +412,4 @@ function start(bot) {
   if (t.unref) t.unref();
 }
 
-module.exports = { consider, fromText, isFieldSales, runQueue, queueView, reorder, backfill, start, dummyPhone, _bot: null, _gapMs: 60 * 1000, _setGroups: (byPhone) => { groups = { at: Date.now(), byPhone }; }, _ist: { dayOf, hourOf } };
+module.exports = { consider, fromText, isFieldSales, runQueue, queueView, reorder, adoptLimited, tryNow, backfill, start, dummyPhone, _bot: null, _gapMs: 60 * 1000, _setGroups: (byPhone) => { groups = { at: Date.now(), byPhone }; }, _ist: { dayOf, hourOf } };

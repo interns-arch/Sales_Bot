@@ -535,18 +535,35 @@ function Queue({ req }) {
     save(next, what || `${x.name || x.accountId} moved to number ${to + 1}.`);
   };
   const batch = d ? (d.batchToday ? d.leftToday : d.perDay) : 15;
+  const stuckN = list.filter((x) => x.stuck).length;
+  const tryNow = async () => {
+    if (!confirm('Try making the next group now? If WhatsApp still says no, the bot waits another 24 hours.')) return;
+    setSaving(true); setErr(''); setMsg('');
+    try { const j = await req('/api/customer-groups/queue/try-now', { method: 'POST' }); setD(j); setList(j.queue); setMsg('Trying now — the first customer in the queue is being made. Refresh in a minute.'); }
+    catch (e) { setErr(e.message); }
+    setSaving(false);
+  };
   const t = q.trim().toLowerCase();
   const shown = list.map((x, i) => [x, i]).filter(([x]) => !t || [x.name, x.accountId, x.phone].join(' ').toLowerCase().includes(t));
-  const when = !d ? '' : !d.on ? 'Auto groups are switched off' : d.batchToday ? `next ${d.leftToday} are made today, before 9 pm` : `next ${d.perDay} are made from 9 am${d.working ? ' tomorrow' : ''}`;
+  const when = !d ? '' : !d.on ? 'Auto groups are switched off' : d.pausedUntil ? 'paused — WhatsApp limit' : d.batchToday ? `next ${d.leftToday} are made today, before 9 pm` : `next ${d.perDay} are made from 9 am${d.working ? ' tomorrow' : ''}`;
 
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Waiting in queue" n={d ? list.length : null} sub={when || 'Reading…'} Icon={Clock} tone="bg-wait-bg text-wait" on={false} onClick={() => {}} />
         <Stat label="Made today" n={d ? d.madeToday : null} sub={d ? `of ${d.perDay} a day` : ''} Icon={CheckCircle2} tone="bg-ok-bg text-ok" on={false} onClick={() => {}} />
-        <Stat label="Left today" n={d ? d.leftToday : null} sub={d ? (d.working ? 'made between 9 am and 9 pm' : 'nothing is made before 9 am or after 9 pm') : ''} Icon={CalendarPlus} tone="bg-info-bg text-info" on={false} onClick={() => {}} />
+        <Stat label="Left today" n={d ? d.leftToday : null} sub={d ? (d.pausedUntil ? 'paused until ' + shortDate(d.pausedUntil) + ', ' + clock(d.pausedUntil) : d.working ? 'made between 9 am and 9 pm' : 'nothing is made before 9 am or after 9 pm') : ''} Icon={CalendarPlus} tone="bg-info-bg text-info" on={false} onClick={() => {}} />
         <Stat label="Made, last 7 days" n={d ? d.made.length : null} sub="by the bot, from the queue" Icon={Users} tone="bg-muted text-charcoal" on={false} onClick={() => {}} />
       </div>
+      {d && d.pausedUntil ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-wait/40 bg-wait-bg px-4 py-3 text-sm">
+          <div className="min-w-0">
+            <div className="font-semibold text-wait">New groups paused — WhatsApp limit</div>
+            <div className="text-[12.5px] text-charcoal">WhatsApp said "too many new groups" for the group number. The bot waits until {shortDate(d.pausedUntil)}, {clock(d.pausedUntil)}, then makes one; if that works, the rest follow, {d.perDay} a day, in this order.{stuckN ? ` ${stuckN} customer${stuckN === 1 ? '' : 's'} below could not be made because of it.` : ''}</div>
+          </div>
+          <Button size="sm" variant="outline" className="h-8 shrink-0" disabled={saving} onClick={tryNow}>{saving ? <Loader2 className="animate-spin" /> : <RefreshCw />}Try now</Button>
+        </div>
+      ) : null}
       {err ? <div className="rounded-md bg-bad-bg px-3 py-2 text-sm text-bad">{err}</div> : null}
       {msg ? <div className="rounded-md bg-ok-bg px-3 py-2 text-sm text-ok">{msg}</div> : null}
 
@@ -587,12 +604,12 @@ function Queue({ req }) {
                       <span className={cn('grid h-7 w-6 shrink-0 place-items-center text-muted-foreground', !t && !saving ? 'cursor-grab active:cursor-grabbing' : 'opacity-30')} aria-hidden><GripVertical className="h-4 w-4" /></span>
                       <span className={cn('num grid h-6 min-w-6 shrink-0 place-items-center rounded-full px-1.5 text-[11px] font-semibold', first ? 'bg-ok text-white' : 'bg-muted text-muted-foreground')}>{i + 1}</span>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13.5px] font-medium">{x.name || 'Account ' + x.accountId}</span>
-                        <span className="block truncate text-[11.5px] text-muted-foreground">Account {x.accountId}{x.phone ? ' · ' + fmtPhone(x.phone) : ''}{x.from ? ' · ' + x.from : ''}{x.at ? ' · waiting since ' + ago(x.at) : ''}</span>
+                        <span className="flex items-center gap-1.5"><span className="truncate text-[13.5px] font-medium">{x.name || 'Account ' + x.accountId}</span>{x.stuck ? <Badge variant="secondary" className="shrink-0 bg-wait-bg px-1.5 py-0 text-[10px] text-wait" title={`Tried ${x.tries} time(s); WhatsApp said too many new groups`}>not made · WhatsApp limit</Badge> : null}</span>
+                        <span className="block truncate text-[11.5px] text-muted-foreground">Account {x.accountId}{x.phone ? ' · ' + fmtPhone(x.phone) : ''}{x.from && !x.stuck ? ' · ' + x.from : ''}{x.stuck ? ` · tried ${x.tries} time${x.tries === 1 ? '' : 's'}` : ''}{x.at ? ' · waiting since ' + ago(x.at) : ''}</span>
                       </span>
                       {i > 0 ? <Button variant="ghost" size="sm" className="h-7 shrink-0 px-2 text-[11.5px] opacity-70 group-hover:opacity-100" disabled={saving} onClick={() => move(i, 0, `${x.name || x.accountId} is first now.`)} title="Make this group next"><ChevronsUp />To top</Button> : <Badge variant="secondary" className="shrink-0 text-[10px]">next</Badge>}
                     </div>
-                    {cut ? <div className="flex items-center gap-2 bg-muted/60 px-3 py-1 text-[11px] font-medium text-muted-foreground"><span className="h-px flex-1 bg-border" />above: {d.batchToday ? 'made today' : 'next batch'} · below: later<span className="h-px flex-1 bg-border" /></div> : null}
+                    {cut ? <div className="flex items-center gap-2 bg-muted/60 px-3 py-1 text-[11px] font-medium text-muted-foreground"><span className="h-px flex-1 bg-border" />above: {d.batchToday ? 'made today' : d.pausedUntil ? 'first batch after the pause' : 'next batch'} · below: later<span className="h-px flex-1 bg-border" /></div> : null}
                   </div>
                 );
               })}

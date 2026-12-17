@@ -42,6 +42,48 @@ const check = (name, ok, got) => {
   check('next batch is tomorrow\'s full count', v.queue.every((x) => x.nextBatch), v.queue);
   check('the made list: newest first, with the group', v.made.length === 3 && v.made[0].accountId === 103 && v.made[0].groupId === '1203630000103', v.made);
 
+  console.log('\n[WhatsApp limit]');
+  const cg = require('../src/core/customerGroup');
+  const st2 = store.load();
+  const T = Date.now();
+  st2.customerGroups = {
+    9041: { failed: 'group not made (HTTP 429): {"error":{"code":429,"message":"too many requests"}}', failedAt: T - 5000, tries: 9, retry: { firm: 'D.C INTERNATIONAL', branchId: null, answers: { phone: '9818359830' } } },
+    8438: { failed: 'group not made (HTTP 429): too many requests', failedAt: T - 1000, tries: 2, retry: { firm: 'Perfect Motors', branchId: null, answers: { phone: '9811100001' } } },
+    7000: { failed: 'Channel not found', failedAt: T - 1000, tries: 1, retry: { firm: 'Other Failure', answers: { phone: '9811100002' } } },
+  };
+  st2.autoGroups.queue = [];
+  store.save();
+  v = ag.queueView(now);
+  check('both stopped by the limit join the queue (given-up one too), oldest first; another failure does not', v.queue.map((x) => x.accountId).join() === '9041,8438', v.queue);
+  check('...marked stuck with their tries', v.queue[0].stuck && v.queue[0].tries === 9 && v.queue[1].tries === 2, v.queue);
+  ag.queueView(now);
+  check('only once', ag.queueView(now).queue.length === 2);
+  let calls = 0;
+  cg.create = async () => (calls++, { failed: 'group not made (HTTP 429): too many requests' });
+  const stCg = store.load();
+  stCg.customerGroupsPausedUntil = Date.now() + 3600e3;
+  store.save();
+  v = ag.queueView(now);
+  check('paused: shown with the end time, next batch is a full day', v.pausedUntil > Date.now() && !v.batchToday && v.queue.every((x) => x.nextBatch), v);
+  const st3 = store.load();
+  st3.autoGroups.made = {};
+  store.save();
+  let out = await ag.runQueue({}, { now });
+  check('paused: the queue tries nothing', calls === 0 && out.length === 0, { calls, out });
+  check('paused: the old retries try nothing either', (await cg.retryFailed({})) === 0 && calls === 0);
+  check('try now lifts the pause', (ag._bot = {}, ag.tryNow('test').ok) && !cg.pausedUntil());
+  await new Promise((r) => setTimeout(r, 200));
+  check('...one try; WhatsApp says no again → it stays first, nothing more tried', calls === 1 && ag.queueView(now).queue[0].accountId === 9041 && ag.queueView(now).queue.length === 2, { calls, q: ag.queueView(now).queue.map((x) => x.accountId) });
+  // The real create() sets the pause on a 429: checked by its own words.
+  check('a 429 answer counts as the limit; others do not', cg.limited('group not made (HTTP 429): x') && cg.limited('too many requests') && !cg.limited('Channel not found'));
+  // After the pause: made in order, the pause cleared.
+  const st4 = store.load();
+  delete st4.customerGroupsPausedUntil;
+  store.save();
+  cg.create = async (b, o) => ({ groupId: '1203639' + o.accountId });
+  out = await ag.runQueue({}, { now });
+  check('after the pause: both made, in queue order', out.join() === '9041,8438', out);
+
   console.log(fails ? `\n${fails} FAILED` : '\nall passed');
   process.exit(fails ? 1 : 0);
 })().catch((e) => {

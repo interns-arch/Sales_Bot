@@ -499,6 +499,12 @@ function mountDashboard(app, bots = {}) {
     if (r.error) return res.status(400).json({ ok: false, error: r.error });
     res.json({ ok: true, ...require('../core/autoGroup').queueView() });
   });
+  // "Try now": the WhatsApp-limit pause lifted and the queue run at once (17 Dec).
+  app.post('/api/customer-groups/queue/try-now', guard, (req, res) => {
+    const r = require('../core/autoGroup').tryNow(isSuper(req) ? 'Super Admin' : 'an admin');
+    if (!r.ok) return res.status(503).json({ ok: false, error: 'Groups cannot be made from here right now.' });
+    res.json({ ok: true, ...require('../core/autoGroup').queueView() });
+  });
   app.get('/api/customer-groups/:id/members', guard, async (req, res) => {
     try {
       res.json(await gm().members(req.params.id));

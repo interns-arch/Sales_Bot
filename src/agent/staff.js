@@ -500,6 +500,8 @@ function takes(bot, m) {
   if (/\bgroup\b|\bgrp\b|ग्रुप/i.test(body) && /\b(bana|bna|banao|bnao|bana\s*do|bna\s*do|create|kar\s*do|kardo|krdo|bnana|banana|chahiye|make)\b/i.test(body) && ([...(config.adminNumbers || []), ...(config.groupMakers || [])].map(store.normPhone).includes(p) || require('../core/salesOrder').isSalesPerson(p))) return true;
   // HIS OK (or no) TO THE GROUP PREVIEW just shown in this chat goes back to the same tool — not to his approvals.
   if (APPROVAL_WORDS.test(body) && !/\b(ORD|DSC|DSB|CLD|WA|SO|ENQ|CRX|CN)-[A-Z0-9]{3,}\b/i.test(body) && require('../core/chatState').slot('staffTools.groupAsk', { maxAgeMs: 60 * 60 * 1000 }).get(m.chatId)) return true;
+  // "ABHI TRY KARO" to the same preview while WhatsApp holds new groups (founder, 18 Dec: an admin may have it tried once).
+  if (/\btry\b/i.test(body) && (require('../core/chatState').slot('staffTools.groupAsk', { maxAgeMs: 60 * 60 * 1000 }).get(m.chatId) || {}).canNow) return true;
   // A BRAND'S STOCK LIST asked for by the helper goes to the agent's send_stock_list (founder, 28 Nov: Prateek Sir's
   // "hyundai ka stock bhej do excel mei" went to the desk, which cannot send one).
   if ([config.escalationNumber, config.voiceEscalationNumber].map(store.normPhone).includes(p) && require('../core/stockLists').askedForList(m)) return true;

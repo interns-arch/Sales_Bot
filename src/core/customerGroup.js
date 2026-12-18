@@ -33,7 +33,7 @@ function staff() {
 // is tried, and the rest follow, 15 a day. Founder, 18 Dec: "bot now make group like before when new customer create and
 // when agent say to make group" — live, three approvals at 8:44 am each tried in the pause and pushed it a day on. A new
 // customer's group and one an agent asked for now WAIT during the pause, untried, and retryFailed() makes them after it
-// and tells whoever asked. Only the dashboard's own "Make group" (now: true) tries in the pause.
+// and tells whoever asked. Only the dashboard's own "Make group" and an admin's "abhi try karo" (now: true) try in the pause.
 const limited = (why) => /\b429\b|too many requests|rate.?limit/i.test(String(why || ''));
 const pauseMs = () => Math.max(1, Number(process.env.WA_GROUP_PAUSE_HOURS) || 24) * 60 * 60 * 1000;
 function pausedUntil(now = Date.now()) {
@@ -230,16 +230,19 @@ async function retryFailed(bot, now = Date.now()) {
 // THE GROUPS THAT WAITED FOR WHATSAPP'S LIMIT (founder, 18 Dec): after the pause, the one waiting longest, one a pass (a
 // pass is 5 minutes), 9 am – 9 pm, at most 15 groups a day. Refused again, create() sets the pause again and all wait.
 // With AUTO_GROUPS on, the auto-group queue makes them instead (core/autoGroup.adoptLimited).
+function waitingList() {
+  return Object.entries(store.load().customerGroups || {})
+    .filter(([, g]) => g && !g.groupId && g.retry && limited(g.failed))
+    .filter(([id]) => !require('./groupCustomer').groupFor(Number(id) || id)) // made by hand meanwhile
+    .sort((x, y) => (x[1].failedAt || 0) - (y[1].failedAt || 0));
+}
 async function makeWaiting(bot, now = Date.now()) {
   const ag = require('./autoGroup');
   if (ag.on() || pausedUntil(now) || !ag.workingHours(now)) return 0;
   const all = Object.entries(store.load().customerGroups || {});
   const today = ag._ist.dayOf(now);
   if (all.filter(([, g]) => g && g.groupId && g.at && ag._ist.dayOf(Date.parse(g.at)) === today).length >= ag.perDay()) return 0;
-  const waiting = all
-    .filter(([, g]) => g && !g.groupId && g.retry && limited(g.failed))
-    .filter(([id]) => !require('./groupCustomer').groupFor(Number(id) || id)) // made by hand meanwhile
-    .sort((x, y) => (x[1].failedAt || 0) - (y[1].failedAt || 0));
+  const waiting = waitingList();
   if (!waiting.length) return 0;
   const [id, g] = waiting[0];
   const r = await create(bot, { accountId: Number(id) || id, firm: g.retry.firm, answers: g.retry.answers, branchId: g.retry.branchId });
@@ -254,4 +257,4 @@ function start(bot) {
   if (timer.unref) timer.unref();
 }
 
-module.exports = { create, retryFailed, start, MAX_TRIES, limited, pausedUntil, clearPause, membersFor, stateFor, nameFor, greetingText, _staff: staff };
+module.exports = { waitingList, create, retryFailed, start, MAX_TRIES, limited, pausedUntil, clearPause, membersFor, stateFor, nameFor, greetingText, _staff: staff };

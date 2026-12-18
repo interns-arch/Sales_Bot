@@ -59,6 +59,7 @@ JSON only: {"answer":"yes"|"no"|"unclear"|"new","why":"<few words>","say":"<only
 // -> { answer: 'yes'|'no'|'unclear'|'new', say?: string }
 //   question: what the bot just asked, as sent
 //   options:  what yes and no mean at this step, e.g. { yes: 'add another rule', no: 'finished' }
+//             (options.now: a third choice the question offered -> answer 'now'; founder, 18 Dec, groups)
 //   phone:    whose chat — the last few messages are read from the chat log
 async function readReply({ question, reply, options, phone, recent: given } = {}) {
   const said = String(reply || '').trim();
@@ -84,7 +85,7 @@ async function readReply({ question, reply, options, phone, recent: given } = {}
   const user = [
     recent ? `Recent messages (oldest first):\n${recent}` : null,
     `Question the bot asked:\n${String(question || '').slice(0, 600)}`,
-    options ? `Here "yes" means: ${options.yes}. "no" means: ${options.no}.` : null,
+    options ? `Here "yes" means: ${options.yes}. "no" means: ${options.no}.${options.now ? ` This question also has a third answer, "now": ${options.now}. Use {"answer":"now"} only when they clearly ask for that.` : ''}` : null,
     `Their reply:\n${said}`,
   ]
     .filter(Boolean)
@@ -95,7 +96,7 @@ async function readReply({ question, reply, options, phone, recent: given } = {}
       new Promise((_, rej) => setTimeout(() => rej(new Error('timed out')), TIMEOUT_MS)),
     ]);
     const a = String((out && out.answer) || '').toLowerCase();
-    if (['yes', 'no', 'unclear', 'new'].includes(a)) {
+    if (['yes', 'no', 'unclear', 'new'].includes(a) || (a === 'now' && options && options.now)) {
       const say = a === 'unclear' && out.say ? String(out.say).trim().slice(0, 300) : undefined;
       store.log('reply', `"${said.slice(0, 40)}" -> ${a}${out.why ? ' (' + String(out.why).slice(0, 60) + ')' : ''}${say ? ' says: ' + say.slice(0, 80) : ''}`);
       return { answer: a, say };

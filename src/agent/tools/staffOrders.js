@@ -1757,21 +1757,35 @@ const customerGroupTool = tool(
     const turn = String(m.id || '').split(':desk')[0];
     const cg = require('../../core/customerGroup');
     const asked = groupAsks.get(chatId);
+    // AN ADMIN MAY HAVE IT TRIED ONCE in WhatsApp's pause (founder, 18 Dec: "Yes, add it"; live, The MANIC MECHANIC was
+    // made at 6:33 pm by the dashboard's try, 14 hours before the pause ended). Warned first: a refusal starts it again.
+    const canNow = Boolean(cg.pausedUntil()) && cfg.adminNumbers.some((a) => ten10(a) === me);
 
     if (confirm) {
       // HIS OWN OK, to the preview put in an earlier message.
       const shown = asked && asked.askedOn && asked.askedOn !== turn;
-      const own = shown && m.body ? await require('../../core/replyReader').readReply({ question: `Make the WhatsApp group "${cg.nameFor(asked.name)}"?`, reply: String(m.body), options: { yes: 'ok, make the group', no: 'do not make it' }, phone: me }).catch(() => null) : null;
-      if (!own || own.answer !== 'yes') {
+      const own = shown && m.body ? await require('../../core/replyReader').readReply({ question: `Make the WhatsApp group "${cg.nameFor(asked.name)}"?`, reply: String(m.body), options: { yes: canNow ? 'ok, make the group when the pause ends' : 'ok, make the group', no: 'do not make it', ...(canNow && asked.canNow ? { now: 'do not wait for the pause to end, try making it once right now ("abhi try karo", "try now")' } : {}) }, phone: me }).catch(() => null) : null;
+      const tryNow = Boolean(own && own.answer === 'now' && canNow);
+      if (!own || (own.answer !== 'yes' && !tryNow)) {
         if (own && own.answer === 'no') groupAsks.delete(chatId);
         store.log('staff-tools', `${chatId}: customer group ${asked ? 'for ' + asked.name : ''} — not made, ${shown ? 'his words are not an ok' : 'nothing shown to him yet'}`);
         return JSON.stringify({ made: false, nextStep: own && own.answer === 'no' ? 'He said no: nothing is made. Say so in one line.' : asked ? `NOT made. Paste the preview again and wait for HIS own "ok".` : 'NOT made. Ask for the customer\'s 10-digit number first.' });
       }
       groupAsks.delete(chatId);
       const answers = { phone: asked.phone, createdByPhone: '91' + me };
-      const g = await cg.create(c.bot || null, { accountId: asked.accountId, firm: asked.name, answers, branchId: asked.branchId || null, askedBy: chatId }).catch((e) => ({ failed: String((e && e.message) || e).slice(0, 120) }));
-      store.log('staff-tools', `${chatId}: customer group for ${asked.name} (account ${asked.accountId}) on the admin's ok — ${g.groupId ? 'made ' + g.groupId : g.skipped || g.failed}`);
-      if (!g.groupId && g.skipped !== 'already has a group' && (cg.limited(g.failed) || cg.pausedUntil())) return JSON.stringify({ made: false, why: "WhatsApp's limit on new groups", say: groupLimitSay(cg.nameFor(asked.name)), sayRule: 'Paste "say" exactly.' });
+      const g = await cg.create(c.bot || null, { accountId: asked.accountId, firm: asked.name, answers, branchId: asked.branchId || null, askedBy: chatId, now: tryNow }).catch((e) => ({ failed: String((e && e.message) || e).slice(0, 120) }));
+      store.log('staff-tools', `${chatId}: customer group for ${asked.name} (account ${asked.accountId}) on the admin's ${tryNow ? '"try now"' : 'ok'} — ${g.groupId ? 'made ' + g.groupId : g.skipped || g.failed}`);
+      if (!g.groupId && g.skipped !== 'already has a group' && (cg.limited(g.failed) || cg.pausedUntil())) {
+        // Kept to make later; an admin may still say "abhi try karo" to this message. Not after a try just refused.
+        const offer = canNow && !tryNow;
+        if (offer) groupAsks.set(chatId, { ...asked, askedOn: turn, canNow: true, at: Date.now() });
+        return JSON.stringify({
+          made: false,
+          why: "WhatsApp's limit on new groups",
+          say: (tryNow ? 'Abhi ek baar try kiya — WhatsApp ne phir mana kar diya.\n' : '') + groupLimitSay(cg.nameFor(asked.name)) + (offer ? '\n\n' + tryNowLine() : ''),
+          sayRule: 'Paste "say" exactly, and nothing else.' + (offer ? ' If HIS next message asks to try it now, call create_customer_group with confirm: true.' : ''),
+        });
+      }
       if (!g.groupId) return JSON.stringify({ made: false, why: g.skipped === 'already has a group' ? 'it already has a group' : 'the group could not be made just now — it can be made by hand', say: g.skipped === 'already has a group' ? `${asked.name} ka group pehle se hai.` : `${cg.nameFor(asked.name)} abhi nahi ban paya — haath se bana dijiye.` });
       return JSON.stringify({ made: true, say: `👥 *${g.name}* ban gaya — invite link ${(g.sentTo || []).length} logon ko bhej diya.${(g.failed || []).length ? ' (' + g.failed.length + ' ko nahi gaya)' : ''}${g.link ? '\n' + g.link : ''}`, sayRule: 'Paste "say" exactly.' });
     }
@@ -1793,7 +1807,7 @@ const customerGroupTool = tool(
     const agent = await require('../../core/customerAgent').agentFor(cust.buyerId, name).catch(() => null);
     const state = await cg.stateFor(cust.buyerId, { gstNo: cust.gstNo });
     const members = cg.membersFor({ phone: '91' + num, createdByPhone: '91' + me, state, agentPhone: agent && agent.phone });
-    groupAsks.set(chatId, { accountId: Number(cust.buyerId), name, phone: '91' + num, branchId: cust.branchId || null, askedOn: turn, at: Date.now() });
+    groupAsks.set(chatId, { accountId: Number(cust.buyerId), name, phone: '91' + num, branchId: cust.branchId || null, askedOn: turn, canNow, at: Date.now() });
     store.log('staff-tools', `${chatId}: customer group for ${name} (account ${cust.buyerId}, +91${num}) — shown to the admin, waiting for his ok`);
     const show = [
       '👥 *Naya WhatsApp group*',
@@ -1804,17 +1818,17 @@ const customerGroupTool = tool(
       `*Agent:* ${agent ? agent.name || '+' + agent.phone : 'portal pe nahi — aap add honge'}`,
       `*Members:* ${members.length}`,
       '',
-      ...(cg.pausedUntil() ? [`⚠️ WhatsApp ne abhi naye group rok diye hain — OK karenge to ${limitEnds()} ke baad khud ban jayega.`, ''] : []),
+      ...(cg.pausedUntil() ? [`⚠️ WhatsApp ne abhi naye group rok diye hain — OK karenge to ${limitEnds()} ke baad khud ban jayega.`, ...(canNow ? [tryNowLine(Number(cust.buyerId))] : []), ''] : []),
       'Bana dun? *OK* likhiye.',
     ].join('\n');
-    return JSON.stringify({ made: false, show, showRule: 'Paste "show" exactly as it is and nothing else. Only after HIS own reply says ok/haan, call create_customer_group with confirm: true.' });
+    return JSON.stringify({ made: false, show, showRule: `Paste "show" exactly as it is and nothing else. Only after HIS own reply says ok/haan${canNow ? ' (or asks to try it now)' : ''}, call create_customer_group with confirm: true.` });
   },
   {
     name: 'create_customer_group',
-    description: 'ADMINS, GROUP MAKERS AND EVERY SALES AGENT. Make the WhatsApp group "<Customer> X Cartrends" for an existing customer when an admin gives the customer\'s number and asks ("9868332898 iska group bana do"). First call with customerNumber: it is looked up on the Dealer Portal and a preview comes back to paste. Call again with confirm: true only after the admin\'s own reply says ok. A customer who already has a group gets no second one.',
+    description: 'ADMINS, GROUP MAKERS AND EVERY SALES AGENT. Make the WhatsApp group "<Customer> X Cartrends" for an existing customer when an admin gives the customer\'s number and asks ("9868332898 iska group bana do"). First call with customerNumber: it is looked up on the Dealer Portal and a preview comes back to paste. Call again with confirm: true only after the admin\'s own reply says ok, or "abhi try karo" when the preview or the last message offered it. A customer who already has a group gets no second one.',
     schema: z.object({
       customerNumber: z.string().optional().describe('the customer\'s 10-digit mobile number, as the admin gave it — or leave it out when he named the customer and find_customer / use_customer has just chosen it'),
-      confirm: z.boolean().optional().describe('true only after the admin said ok to the preview'),
+      confirm: z.boolean().optional().describe('true only after the admin said ok (or "abhi try karo") to the preview'),
     }),
   },
 );
@@ -1828,6 +1842,13 @@ const TOOLS = [customerGroupTool, oneByOne, searchOpenAgain, findCustomer, useCu
 function limitEnds(now = Date.now()) {
   const until = require('../../core/customerGroup').pausedUntil(now);
   return until ? new Date(until).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true }) : '';
+}
+// The warning an admin sees before "abhi try karo": a refusal starts the wait again for everyone in line.
+function tryNowLine(accountId = null) {
+  const list = require('../../core/customerGroup').waitingList().map(([id]) => Number(id));
+  const n = new Set(accountId ? [...list, accountId] : list).size;
+  const hours = Math.max(1, Number(process.env.WA_GROUP_PAUSE_HOURS) || 24);
+  return `Abhi ek baar try karna ho to *abhi try karo* likhiye — WhatsApp ne phir mana kiya to ${hours} ghante ka wait ${n > 1 ? `sabhi ${n} groups ke liye ` : ''}dobara shuru hoga.`;
 }
 // It is kept and made by itself after the pause, and he is told (founder, 18 Dec; customerGroup.makeWaiting).
 function groupLimitSay(groupName, now = Date.now()) {

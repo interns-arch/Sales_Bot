@@ -361,8 +361,10 @@ async function enquiryPdf(d = {}) {
   const c = d.customer || {};
   const doc = new PDFDocument({ size: 'A4', margin: 36, info: { Title: `${d.title || 'Stock enquiry'} — ${c.name || ''}` } });
   heading(doc, (d.title || 'Stock enquiry').toUpperCase(), `${c.name ? c.name + ' · ' : ''}${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`);
-  // ONE TABLE, EASY TO READ (founder, 7 Dec: "pdf summary, easy to view in one message — part no, part name, qty,
-  // available, in stock or out of stock"). Every part in serial order; the status says it in words and colour.
+  // AVAILABLE AND NOT AVAILABLE APART (founder, 18 Dec: "available and not available part in other section … not into one,
+  // 1st part is available, 2nd unavailable and again 3rd available"; over the one mixed table of 7 Dec). The same columns;
+  // each part keeps the serial number it was asked with, so "3 number hata do" still means the same part. A part with
+  // only some in stock is under Available, marked Partly in stock with its count.
   const GREEN = '#1a7f37';
   const AMBER = '#b26a00';
   const RED = '#c62828';
@@ -392,7 +394,12 @@ async function enquiryPdf(d = {}) {
     [`${rows.length} parts`, `In stock: ${inStock}`, partly ? `Partly in stock: ${partly}` : null, `Out of stock: ${out}`, other ? `Not found / being checked: ${other}` : null].filter(Boolean).join('   |   '),
   );
   doc.moveDown(0.4);
-  if (rows.length) {
+  const section = (title, color, list) => {
+    if (!list.length) return;
+    if (doc.y > doc.page.height - doc.page.margins.bottom - 90) doc.addPage(); // a heading never alone at the foot of a page
+    doc.moveDown(0.6);
+    doc.font('Helvetica-Bold').fontSize(11).fillColor(color).text(`${title} (${list.length})`, doc.page.margins.left).fillColor('#000');
+    doc.moveDown(0.3);
     table(
       doc,
       [
@@ -403,10 +410,13 @@ async function enquiryPdf(d = {}) {
         { label: 'Available', width: 56, align: 'right' },
         { label: 'Stock', width: 101 },
       ],
-      rows.map((r) => Object.assign(r.cells.map((c) => (c == null ? '' : c)), { colors: [null, null, null, null, null, r.color] })),
+      list.map((r) => Object.assign(r.cells.map((c) => (c == null ? '' : c)), { colors: [null, null, null, null, null, r.color] })),
       { fontSize: 9 },
     );
-  }
+  };
+  section('AVAILABLE', GREEN, rows.filter((r) => r.color === GREEN || r.color === AMBER));
+  section('NOT AVAILABLE', RED, rows.filter((r) => r.color === RED));
+  section('NOT FOUND / BEING CHECKED', GREY, rows.filter((r) => r.color === GREY));
   doc.moveDown(1);
   doc.font('Helvetica').fontSize(7).fillColor('#666').text('Stock as checked at the time above. Nothing is booked: the order is placed only after it is confirmed on WhatsApp.');
   return toBuffer(doc);

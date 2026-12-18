@@ -2900,6 +2900,13 @@ Order place karun?`);
             ),
           );
         }
+        // Two different parts under that name: none is taken out, they say which (founder, 18 Dec: "remove only that part").
+        const fits = orders.linesFor(order, parsed.item);
+        if (orders.severalParts(fits)) {
+          return reply(t('Which one should come out?', 'Inme se kaunsa hatana hai?') + '\n' + fits.map((l) => '• ' + (l.partNo || l.item)).join('\n'));
+        }
+        const buyer = (order.portalCustomer && order.portalCustomer.buyerId) || null;
+        require('../core/enquirySession').remove(m.chatId, buyer, [parsed.item, ...fits.map((l) => l.partNo || l.item)]);
         if (orders.removeItem(order, parsed.item)) {
           // No count and no inline "confirm?" — that ask comes once, at the
           // end, from askToConfirmLater. An empty order is different: that IS
@@ -3379,6 +3386,12 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         // twice, after ORD-1040 was already gone, got silence). A customer
         // picked for an order with nothing in it yet is what they mean.
         if (!order) {
+          // Only parts asked about, no cart yet: those are what they cancel (core/cartClear).
+          const whose = salesOrder.activeCustomer(m.chatId) || (await customers.resolve(m.from).catch(() => null));
+          if (require('../core/cartClear').clear(m.chatId, whose && whose.buyerId).cleared) {
+            require('../core/offeredParts').forget(m.chatId);
+            return reply(t('Cancelled. Send the parts for a new cart.', 'Cancel kar diya. Naye cart ke parts bhejiye.'));
+          }
           const picked = salesOrder.activeCustomer(m.chatId);
           if (picked) {
             salesOrder.clear(m.chatId);
@@ -3566,7 +3579,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     for (const n of [...edit.drop].sort((a, b) => b - a)) {
       const line = numbered[n - 1];
       if (!line) continue;
-      if (orders.removeItem(order, line.partNo || line.item)) removed.push(`${n}. ${line.item}`);
+      if (orders.removeItem(order, line.partNo || line.item)) {
+        removed.push(`${n}. ${line.item}`);
+        require('../core/enquirySession').remove(m.chatId, (order.portalCustomer && order.portalCustomer.buyerId) || null, [line.partNo || line.item]);
+      }
     }
     for (const [nStr, qty] of Object.entries(edit.setQty)) {
       const line = numbered[Number(nStr) - 1];

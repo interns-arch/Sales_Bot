@@ -396,8 +396,31 @@ const addToOrder = tool(
   },
 );
 
+// ONE PART OUT, AND ONLY THAT ONE (founder, 18 Dec: "if customer say any specfic part to remove then bot remove only that
+// part"). Out of the cart and of the list the summary is made from (core/enquirySession), or the summary brought it back.
+// It says what came out: before, a name that fitted nothing returned the same cart and was reported as removed.
+function takeOut(partNumber, config) {
+  const ctx = contextFrom(config);
+  const want = String(partNumber || '').trim();
+  const order = draftFor(ctx, false);
+  const hits = order ? orders.linesFor(order, want) : [];
+  if (orders.severalParts(hits)) {
+    return JSON.stringify({ removed: false, askWhich: hits.map((l) => ({ partNo: l.partNo || l.item, name: availability.displayName(l), qty: l.qty })), note: 'NOTHING was removed: more than one part fits. Ask in one line which of these, then call this again with its part number.' });
+  }
+  const names = [want, ...hits.map((l) => l.partNo || l.item)];
+  if (hits.length) orders.removeItem(order, want);
+  const buyer = (ctx.customer && ctx.customer.buyerId) || (order && order.portalCustomer && order.portalCustomer.buyerId) || null;
+  const off = require('../../core/enquirySession').remove(ctx.chatId, buyer, names);
+  if (ctx.chatId) require('../../core/offeredParts').forget(ctx.chatId, names);
+  const out = [...new Set([...hits.map((l) => l.partNo || l.item), ...off.map((l) => l.partNo)])];
+  const now = JSON.parse(order && order.lines.length ? cartState(order) : NO_CART);
+  if (!out.length) return JSON.stringify({ removed: false, notInCart: true, ...now, note: `NOTHING was removed: "${want}" is not in the cart or the list. Say so, and ask for the part number.` });
+  return JSON.stringify({ ...now, removed: out, ...(now.cart === 'empty' ? { note: 'That part is out, and nothing is left in the cart.' } : { removedNote: 'Only this part came out; every other part stays.' }) });
+}
+
 const changeQuantity = tool(
   async ({ partNumber, qty }, config) => {
+    if (Number(qty) === 0) return takeOut(partNumber, config);
     const order = draftFor(contextFrom(config), false);
     if (!order) return NO_CART;
     await orders.setQty(order, String(partNumber || '').trim(), Number(qty));
@@ -415,16 +438,10 @@ const changeQuantity = tool(
 );
 
 const removeFromOrder = tool(
-  async ({ partNumber }, config) => {
-    const order = draftFor(contextFrom(config), false);
-    if (!order) return NO_CART;
-    orders.removeItem(order, String(partNumber || '').trim());
-    require('../../core/offeredParts').forget(order.chatId, [String(partNumber || '').trim()]);
-    return cartState(order);
-  },
+  async ({ partNumber }, config) => takeOut(partNumber, config),
   {
     name: 'remove_from_order',
-    description: 'Take one part out of the cart entirely. Use for "ye hata do", "cancel the brake pads". Returns the updated cart.',
+    description: 'Take ONE part out of the cart and of the list they asked about; every other part stays. Use for "ye hata do", "3 number hata do", "cancel the brake pads". Say it is removed only for what "removed" lists. Returns the updated cart.',
     schema: z.object({ partNumber: z.string().describe('the part number as it appears in the cart') }),
   },
 );
@@ -1065,12 +1082,37 @@ function heldOrders(ctx) {
 }
 const heldRow = (o) => ({ orderId: o.id, customer: (o.portalCustomer && o.portalCustomer.name) || null, parts: (o.lines || []).length, placedAt: o.createdAt });
 
+const NEW_CART = 'The cart is clean. The next part they send starts a NEW cart with only that part: never add, show or count the parts from before the cancel, unless they ask for them again.';
+const STILL_WAITING = 'These orders are still waiting, not cancelled: say so in a line and ask if they want them cancelled too (cancel_order with its orderId).';
+
 const cancelOrder = tool(
   async ({ orderId }, config) => {
     const ctx = contextFrom(config);
     const wanted = String(orderId || '').trim().toUpperCase();
     const order = draftFor(ctx, false);
     const held = heldOrders(ctx);
+    // NO CART YET, ONLY PARTS ASKED ABOUT (founder, 18 Dec): those are what they cancel, unless an order was placed for
+    // approval after them.
+    if (!order && !wanted) {
+      const buyer = (ctx.customer && ctx.customer.buyerId) || null;
+      const es = require('../../core/enquirySession');
+      const s = es.sessionFor(ctx.chatId, ctx.customer) || es.openFor(ctx.chatId);
+      const askedAt = Math.max(0, ...((s && s.lines) || []).filter((l) => l.state === 'open').map((l) => Date.parse(l.at) || 0));
+      const job = require('../../core/listJob').checking(ctx.chatId);
+      if ((askedAt || job) && (job || !held.some((o) => (Date.parse(o.createdAt) || 0) > askedAt))) {
+        const gone = require('../../core/cartClear').clear(ctx.chatId, buyer);
+        if (gone.cleared) {
+          require('../../core/offeredParts').forget(ctx.chatId);
+          store.log('agent', `${ctx.chatId}: cancel_order — no cart yet, ${gone.parts} part(s) they asked about cleared`);
+          return JSON.stringify({
+            cancelled: true,
+            cart: 'empty',
+            newCart: NEW_CART,
+            ...(held.length ? { stillWaiting: held.map(heldRow), stillWaitingNote: STILL_WAITING } : {}),
+          });
+        }
+      }
+    }
     if (!order || (wanted && order.id !== wanted)) {
       const age = (o) => Date.now() - (Date.parse(o.createdAt) || 0);
       const pick = wanted ? held.find((o) => o.id === wanted) : held.length === 1 && age(held[0]) < CANCEL_BY_ITSELF_MS ? held[0] : null;
@@ -1103,8 +1145,9 @@ const cancelOrder = tool(
     return JSON.stringify({
       cancelled: true,
       cart: 'empty',
+      newCart: NEW_CART,
       orderId: order.id,
-      ...(held.length ? { stillWaiting: held.map(heldRow), stillWaitingNote: 'These orders are still waiting, not cancelled: say so in a line and ask if they want them cancelled too (cancel_order with its orderId).' } : {}),
+      ...(held.length ? { stillWaiting: held.map(heldRow), stillWaitingNote: STILL_WAITING } : {}),
     });
   },
   {

@@ -222,6 +222,7 @@ async function summarise(bot, key, s, now = Date.now()) {
   // Marked first: a summary is sent once for each quiet spell, whatever the send does.
   slot.set(key, { ...s, summedAt: now });
   await freshen(s);
+  if (!slot.get(key)) return 0; // cancelled while the stock was read
   if (!s.lines.some((l) => l.state === 'open' && isNew(l))) {
     store.log('enquiry', `${s.chatId}: nothing new since the last summary — not sent again`);
     return 0;
@@ -346,6 +347,40 @@ function ordered(chatId, buyerId, partNos, now = Date.now()) {
   return done;
 }
 
+// The sessions of a chat a cancel or a "ye hata do" is about: the customer's own chat or group has one customer; our
+// agents' chat has one for each customer they chose.
+function mine(chatId, buyerId) {
+  const buyer = Number(buyerId) || null;
+  return [...slot.entries()].filter(([, s]) => s.chatId === chatId && (!s.staff || (Number(s.buyerId) || null) === buyer));
+}
+
+// THE CART WAS CANCELLED (founder, 18 Dec; core/cartClear): the enquiry goes with it, so no summary brings its parts
+// back, and the next part starts a new list at serial 1. -> how many open parts went.
+function drop(chatId, buyerId) {
+  let n = 0;
+  for (const [key, s] of mine(chatId, buyerId)) {
+    n += openCount(s);
+    slot.delete(key);
+  }
+  return n;
+}
+
+// ONE PART IS NOT WANTED ANY MORE: off the list; the others keep their serial numbers. -> the lines taken off.
+function remove(chatId, buyerId, partNos) {
+  const want = new Set((partNos || []).map(norm).filter(Boolean));
+  const done = [];
+  if (!chatId || !want.size) return done;
+  for (const [key, s] of mine(chatId, buyerId)) {
+    const hits = s.lines.filter((l) => l.state === 'open' && (want.has(norm(l.partNo)) || (l.asText && want.has(norm(l.asText)))));
+    if (!hits.length) continue;
+    for (const l of hits) Object.assign(l, { state: 'dropped', told: null });
+    done.push(...hits);
+    slot.set(key, { ...s, askOpen: Boolean(s.askOpen) && s.lines.some((l) => l.state === 'open' && (l.status === 'available' || l.status === 'partial')) });
+  }
+  if (done.length) store.log('enquiry', `${chatId}: ${done.map((l) => '#' + l.n + ' ' + l.partNo).join(', ')} not wanted — off the list`);
+  return done;
+}
+
 // What a yes orders: each open line at the quantity asked, in serial order (not-found lines never).
 function orderItems(s) {
   return s.lines
@@ -360,4 +395,4 @@ function start(bot) {
   if (timer.unref) timer.unref();
 }
 
-module.exports = { on, record, touch, tick, start, sendNow, pdfData, pdfText, PDF_FROM, summaries, splitLine, sessionFor, openFor, close, ordered, orderItems, keyOf, slot, quietMs };
+module.exports = { on, record, touch, tick, start, sendNow, pdfData, pdfText, PDF_FROM, summaries, splitLine, sessionFor, openFor, close, ordered, drop, remove, orderItems, keyOf, slot, quietMs };

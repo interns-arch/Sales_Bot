@@ -19,6 +19,8 @@ let pass = 0, fail = 0;
 const check = (n, ok, extra) => { if (ok) { pass++; console.log('  ok   ' + n); } else { fail++; console.log('  FAIL ' + n, extra === undefined ? '' : JSON.stringify(extra).slice(0, 400)); } };
 (async () => {
   const customer = new CustomerBot();
+  // Nothing real is sent: every message stops here.
+  customer.transport = new Proxy({}, { get: (_, k) => (k === 'then' ? undefined : async () => 'test-id') });
   const taken = new Set(['RAJ MOTORS', 'RAJ MOTORS_2']);
   const tried = [];
   const real = portal.createCustomer.bind(portal);

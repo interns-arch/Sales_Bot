@@ -1967,7 +1967,10 @@ module.exports = {
     const path = asApprovalRequest
       ? '/finance/approval-requests/customer-creation'
       : '/users/customer/create';
-    const data = await api('POST', path, body, true, 'admin');
+    // NEVER WAITS FOR EVER (18 Dec, live, WA-MXRI18YG DELTA INDUSTRIES: the portal made the account in a second, its
+    // answer was never read to the end, and the approval hung). Cut off as a timeout; customerBot then looks whether
+    // the account is there.
+    const data = await slotDeadline(api('POST', path, body, true, 'admin'), 'customer create', dp.timeoutMs);
     store.log('portal', `customer created: "${fields.name}" (${fields.username})`);
     return {
       accountId: data.account_id || data.id || data.dealer_id || null,

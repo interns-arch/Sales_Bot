@@ -5334,6 +5334,18 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         // and that is taken now was made by that try, its answer lost.
         let made = null;
         for (const u of req.createTried || []) if (await portal.usernameTaken(u).catch(() => false)) made = u;
+        // ...and asked by the customer's NUMBER too: the list of logins can be hours old (18 Dec, WA-MXRI18YG: the first
+        // OK made delta_industries and its answer was lost; the second was told its email was "another account's").
+        const triedBefore = new Set((req.createTried || []).map((u) => String(u).toLowerCase()));
+        const numberTaken = async () => {
+          const d = await portal.findDuplicate({ phone: store.normPhone(req.answers.phone).slice(-10) }).catch(() => null);
+          return d ? d.dup : null;
+        };
+        let onNumber = null;
+        if (!made && triedBefore.size) {
+          onNumber = await numberTaken();
+          if (onNumber === true) made = req.createTried[req.createTried.length - 1];
+        }
         let i = 0;
         while (!made && i < tries.length - 1 && (await portal.usernameTaken(tries[i]))) i++;
         for (;;) {
@@ -5349,11 +5361,27 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
             await portal.createCustomer(account);
             break;
           } catch (err) {
+            // No answer in time: it may have been made all the same. Looked up before anyone is told it failed.
+            if (/abort|timeout/i.test(String((err && err.message) || err)) && (await numberTaken()) === true) {
+              store.log(this.key, `${decision.requestId}: no answer to the create, but ${account.username} is on the portal — carried on`);
+              break;
+            }
             // "Username or email already exists": the EMAIL is looked at first — five usernames tried against a taken
             // email all fail the same way (18 Nov, live, WA-MWLVXYJA, purchase@cartrends.in).
             if (/email[^"]*already exists|or email/i.test(String((err && err.message) || err)) && account.email) {
               const dup = await portal.findDuplicate({ email: account.email }).catch(() => null);
-              if (dup && dup.dup === true) throw new Error(`EMAIL_TAKEN ${account.email}`);
+              if (dup && dup.dup === true) {
+                const login = String(dup.login || '').toLowerCase();
+                // This request's own earlier try holds it: that account is this one.
+                if (login && triedBefore.has(login) && onNumber !== false) {
+                  account.username = dup.login;
+                  store.log(this.key, `${decision.requestId}: ${dup.login} holds the email — made by an earlier try, carried on`);
+                  break;
+                }
+                // The same firm's own account (founder, 18 Dec): no other email is asked, the request is closed.
+                if (login && login === String(baseUsername || '').toLowerCase()) throw Object.assign(new Error(`FIRM_EXISTS ${dup.login}`), { login: dup.login });
+                throw new Error(`EMAIL_TAKEN ${account.email}`);
+              }
             }
             // A FIRM NAME ANOTHER CUSTOMER ALREADY HAS (founder, 20 Nov: "if same firm name come then add _single digit
             // number like in this case_2"; live: WA-MWOV6P57 RAJ MOTORS — "Name already exists", and Prateek Sir was told
@@ -5550,6 +5578,14 @@ The name "${req.answers.name}" was already another customer's on the portal, so 
           return reply(t(`The Dealer Portal did not create ${req.answers.name || decision.requestId} just now. Your approval is saved — I will try again in a few minutes, and if it still does not go through the admins will be told to check its details.`, `Dealer Portal ne abhi ${req.answers.name || decision.requestId} ka account nahi banaya. Aapka approval save hai — thodi der mein dobara try karunga; phir bhi na bana to admin ko details check karne ke liye bata dunga.`));
         }
         return reply(t(`The Dealer Portal is not answering right now, so ${req.answers.name || decision.requestId} is not created yet. Your approval is saved — it will be created by itself as soon as the portal is back, and you will be told here.`, `Dealer Portal abhi jawab nahi de raha, isliye ${req.answers.name || decision.requestId} abhi nahi bana. Aapka approval save hai — portal chalte hi apne aap ban jayega aur yahin bata dunga.`));
+      }
+      // THE FIRM ALREADY HAS AN ACCOUNT with this email (founder, 18 Dec): said so, and the request closed.
+      if (/^FIRM_EXISTS/.test(why)) {
+        const firm = req.answers.name || decision.requestId;
+        customerCreate.unpark(decision.requestId);
+        customers.forget(req.answers.phone);
+        await this.tellAccountAgent(req, (tt) => tt(`${firm} (${decision.requestId}) already has an account on the Dealer Portal with the email ${req.answers.email} (login ${e.login}). No new account was made; order on that one. If +${req.answers.phone} is a new number, it has to be added to that account.`, `${firm} (${decision.requestId}) ka account pehle se Dealer Portal pe hai, isi email ${req.answers.email} se (login ${e.login}). Naya account nahi bana; order usi account pe kijiye. +${req.answers.phone} naya number hai to use usi account mein judwana hoga.`));
+        return reply(t(`${firm} already has an account on the Dealer Portal (login ${e.login}) with the same email, so no new one was made. ${decision.requestId} is closed.`, `${firm} ka account pehle se Dealer Portal pe hai (login ${e.login}, yahi email), isliye naya nahi banaya. ${decision.requestId} band kar diya.`));
       }
       // ANOTHER ACCOUNT'S EMAIL (19 Nov, WA-MWNI9YCK): the one who filled the form is asked for the customer's own;
       // with it the account is made on this OK (customerCreate.onEmailFixed) — nobody edits it on the dashboard.

@@ -200,6 +200,8 @@ let running = false;
 // is seen on the dashboard, can be dragged up, and is made 15 a day after the pause. -> how many joined.
 const LIMIT_FROM = 'Not made yet — WhatsApp limit';
 function adoptLimited() {
+  // Auto groups off: nobody joins a queue. A new customer's and an asked-for group wait on their own (customerGroup.makeWaiting).
+  if (!on()) return 0;
   const cg = require('./customerGroup');
   const st = store.load();
   const r = root();
@@ -473,9 +475,23 @@ function dropOldBillRetries() {
   }
 }
 
+// AUTO GROUPS OFF: THE QUEUE IS EMPTIED (founder, 18 Dec: "bot only make customer group auto when it created and if any
+// agent want to make group then he able to do like before and also clear all the queue of customer to make auto group").
+// Only the list goes: no customer, group or new-customer request is touched. -> how many left it.
+function clearQueue() {
+  const r = root();
+  const n = r.queue.length;
+  if (on() || !n) return 0;
+  store.log('auto-group', `auto groups are off — queue cleared (${n}): ${r.queue.map((q) => q.name).slice(0, 10).join(', ')}${n > 10 ? ' …' : ''}`);
+  r.queue = [];
+  store.save();
+  return n;
+}
+
 let timer = null;
 function start(bot) {
   module.exports._bot = bot;
+  clearQueue();
   dropOldBillRetries();
   if (timer || !on()) return;
   timer = setInterval(() => runQueue(bot).catch((e) => store.log('auto-group', 'queue: ' + String((e && e.message) || e).slice(0, 100))), 5 * 60 * 1000);
@@ -486,4 +502,4 @@ function start(bot) {
   if (t.unref) t.unref();
 }
 
-module.exports = { on, workingHours, perDay, consider, fromText, isFieldSales, runQueue, queueView, reorder, adoptLimited, tryNow, makeOne, plainWhy, backfill, start, dummyPhone, _bot: null, _gapMs: 60 * 1000, _setGroups: (byPhone) => { groups = { at: Date.now(), byPhone }; }, _ist: { dayOf, hourOf } };
+module.exports = { clearQueue, on, workingHours, perDay, consider, fromText, isFieldSales, runQueue, queueView, reorder, adoptLimited, tryNow, makeOne, plainWhy, backfill, start, dummyPhone, _bot: null, _gapMs: 60 * 1000, _setGroups: (byPhone) => { groups = { at: Date.now(), byPhone }; }, _ist: { dayOf, hourOf } };

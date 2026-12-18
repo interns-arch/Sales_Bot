@@ -1769,7 +1769,7 @@ const customerGroupTool = tool(
       }
       groupAsks.delete(chatId);
       const answers = { phone: asked.phone, createdByPhone: '91' + me };
-      const g = await cg.create(c.bot || null, { accountId: asked.accountId, firm: asked.name, answers, branchId: asked.branchId || null }).catch((e) => ({ failed: String((e && e.message) || e).slice(0, 120) }));
+      const g = await cg.create(c.bot || null, { accountId: asked.accountId, firm: asked.name, answers, branchId: asked.branchId || null, askedBy: chatId }).catch((e) => ({ failed: String((e && e.message) || e).slice(0, 120) }));
       store.log('staff-tools', `${chatId}: customer group for ${asked.name} (account ${asked.accountId}) on the admin's ok — ${g.groupId ? 'made ' + g.groupId : g.skipped || g.failed}`);
       if (!g.groupId && g.skipped !== 'already has a group' && (cg.limited(g.failed) || cg.pausedUntil())) return JSON.stringify({ made: false, why: "WhatsApp's limit on new groups", say: groupLimitSay(cg.nameFor(asked.name)), sayRule: 'Paste "say" exactly.' });
       if (!g.groupId) return JSON.stringify({ made: false, why: g.skipped === 'already has a group' ? 'it already has a group' : 'the group could not be made just now — it can be made by hand', say: g.skipped === 'already has a group' ? `${asked.name} ka group pehle se hai.` : `${cg.nameFor(asked.name)} abhi nahi ban paya — haath se bana dijiye.` });
@@ -1790,10 +1790,6 @@ const customerGroupTool = tool(
     const name = cust.name || ('Account ' + cust.buyerId);
     const existing = require('../../core/groupCustomer').groupFor(cust.buyerId) || ((store.load().customerGroups || {})[cust.buyerId] || {}).groupId;
     if (existing) return JSON.stringify({ made: false, say: `${name} ka WhatsApp group pehle se hai — dusra nahi banega.` });
-    if (cg.pausedUntil()) {
-      store.log('staff-tools', `${chatId}: customer group for ${name} (account ${cust.buyerId}) — not tried, WhatsApp's limit on new groups`);
-      return JSON.stringify({ made: false, why: "WhatsApp's limit on new groups", say: groupLimitSay(cg.nameFor(name)), sayRule: 'Paste "say" exactly.' });
-    }
     const agent = await require('../../core/customerAgent').agentFor(cust.buyerId, name).catch(() => null);
     const state = await cg.stateFor(cust.buyerId, { gstNo: cust.gstNo });
     const members = cg.membersFor({ phone: '91' + num, createdByPhone: '91' + me, state, agentPhone: agent && agent.phone });
@@ -1808,6 +1804,7 @@ const customerGroupTool = tool(
       `*Agent:* ${agent ? agent.name || '+' + agent.phone : 'portal pe nahi — aap add honge'}`,
       `*Members:* ${members.length}`,
       '',
+      ...(cg.pausedUntil() ? [`⚠️ WhatsApp ne abhi naye group rok diye hain — OK karenge to ${limitEnds()} ke baad khud ban jayega.`, ''] : []),
       'Bana dun? *OK* likhiye.',
     ].join('\n');
     return JSON.stringify({ made: false, show, showRule: 'Paste "show" exactly as it is and nothing else. Only after HIS own reply says ok/haan, call create_customer_group with confirm: true.' });
@@ -1828,13 +1825,15 @@ const TOOLS = [customerGroupTool, oneByOne, searchOpenAgain, findCustomer, useCu
 
 // WHATSAPP'S LIMIT ON NEW GROUPS (founder, 17 Dec, Shubham Maurya's D.C INTERNATIONAL: "abhi nahi ban paya — haath se
 // bana dijiye" said nothing of why). The group number may make no new group until the pause core/customerGroup set.
-function groupLimitSay(groupName, now = Date.now()) {
+function limitEnds(now = Date.now()) {
   const until = require('../../core/customerGroup').pausedUntil(now);
-  const when = until
-    ? new Date(until).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true })
-    : '';
+  return until ? new Date(until).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true }) : '';
+}
+// It is kept and made by itself after the pause, and he is told (founder, 18 Dec; customerGroup.makeWaiting).
+function groupLimitSay(groupName, now = Date.now()) {
+  const when = limitEnds(now);
   return `⚠️ *${groupName}* abhi nahi ban sakta — WhatsApp ne hamare group number se naye group banana kuch der ke liye rok diya hai (ek din mein bahut group bane).` +
-    (when ? `\n${when} ke baad dobara boliye.` : '\nKal dobara boliye.') +
+    `\n${when ? when + ' ke baad' : 'Rok hatne ke baad'} main khud bana dunga aur yahan bata dunga — dobara bolne ki zaroorat nahi.` +
     '\nJaldi chahiye to kisi aur phone se group bana ke customer aur hamara group number add kar dijiye.';
 }
 

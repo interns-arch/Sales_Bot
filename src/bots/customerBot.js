@@ -5545,9 +5545,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         if (created) {
           const firm = created.name || req.answers.name;
           require('../core/customerGroup')
-            .create(this, { accountId: created.id, firm, answers: req.answers, branchId: want })
+            .create(this, { accountId: created.id, firm, answers: req.answers, branchId: want, askedBy: req.chatId && String(req.chatId).replace(/\D/g, '').slice(-10) !== String(req.answers.phone || '').replace(/\D/g, '').slice(-10) ? req.chatId : null })
             .then((g) => {
               if (!g || g.skipped) return;
+              if (g.waiting) return this.tellAccountAgent(req, (tt) => tt(`⏳ The WhatsApp group for ${firm} will be made by itself — WhatsApp has stopped new groups for now. I will tell you here when it is ready.`, `⏳ ${firm} ka WhatsApp group khud ban jayega — WhatsApp ne abhi naye group rok diye hain. Bante hi yahan bata dunga.`));
               if (g.failed && !g.groupId) return this.tellAccountAgent(req, (tt) => tt(`⚠️ The WhatsApp group for ${firm} could not be made — please make it by hand.`, `⚠️ ${firm} ka WhatsApp group nahi ban paya — haath se bana dijiye.`));
               const missed = (g.failed || []).length ? ` (${g.failed.length} number(s) could not be sent the link: ${g.failed.map((p) => '+' + p).join(', ')})` : '';
               return this.tellAccountAgent(req, (tt) => tt(`👥 WhatsApp group *${g.name}* made — the invite link went to the customer, their POC and the staff${missed}.\n${g.link || ''}`, `👥 WhatsApp group *${g.name}* ban gaya — invite link customer, POC aur staff ko bhej diya${missed}.\n${g.link || ''}`));

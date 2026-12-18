@@ -376,7 +376,7 @@ async function makeOne(accountId, by = 'dashboard', now = Date.now()) {
       return { ok: true, made: false, name: q.name, why: 'It already has a group, linked meanwhile. Taken out of the queue.' };
     }
     store.log('auto-group', `${q.name} (${q.accountId}): make group pressed by ${by}`);
-    const res = await require('./customerGroup').create(bot, { accountId: q.accountId, firm: q.name, answers: { phone: q.phone }, branchId: q.branchId || null });
+    const res = await require('./customerGroup').create(bot, { accountId: q.accountId, firm: q.name, answers: { phone: q.phone }, branchId: q.branchId || null, now: true });
     const k = r.queue.findIndex((x) => Number(x.accountId) === Number(q.accountId));
     if (res && res.groupId) {
       if (k >= 0) r.queue.splice(k, 1);
@@ -486,4 +486,4 @@ function start(bot) {
   if (t.unref) t.unref();
 }
 
-module.exports = { consider, fromText, isFieldSales, runQueue, queueView, reorder, adoptLimited, tryNow, makeOne, plainWhy, backfill, start, dummyPhone, _bot: null, _gapMs: 60 * 1000, _setGroups: (byPhone) => { groups = { at: Date.now(), byPhone }; }, _ist: { dayOf, hourOf } };
+module.exports = { on, workingHours, perDay, consider, fromText, isFieldSales, runQueue, queueView, reorder, adoptLimited, tryNow, makeOne, plainWhy, backfill, start, dummyPhone, _bot: null, _gapMs: 60 * 1000, _setGroups: (byPhone) => { groups = { at: Date.now(), byPhone }; }, _ist: { dayOf, hourOf } };

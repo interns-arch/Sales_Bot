@@ -6,11 +6,26 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/table';
 import { cn, fmtPhone } from '@/lib/utils';
+import FulfilmentReport from '@/pages/FulfilmentReport.jsx';
 
 // PRIORITY CUSTOMERS (founder, 17 Dec: "i want a tab on dashbaord where i can set customer priority i want top 100
 // list"). Starts empty; customers are added by search, dragged into order, removed. The admins are told when one of
 // them has an order punched or is passed to a person for money, a return or a complaint (core/priorityCustomers).
 export default function PriorityCustomers({ dashKey }) {
+  const [view, setView] = useState('report');
+  return (
+    <div className="space-y-3">
+      <div role="group" aria-label="Priority customers view" className="inline-flex rounded-md border bg-card p-0.5">
+        {[['report', 'Enquiry vs fulfilment'], ['list', 'Priority list']].map(([k, l]) => (
+          <button key={k} type="button" aria-pressed={view === k} onClick={() => setView(k)} className={cn('rounded px-3 py-1.5 text-[13px] font-medium transition-colors', view === k ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground')}>{l}</button>
+        ))}
+      </div>
+      {view === 'report' ? <FulfilmentReport dashKey={dashKey} /> : <PriorityList dashKey={dashKey} />}
+    </div>
+  );
+}
+
+function PriorityList({ dashKey }) {
   const req = async (url, opts = {}) => {
     const r = await fetch(url, { ...opts, credentials: 'same-origin', headers: { ...(dashKey ? { 'x-dashboard-key': dashKey } : {}), ...(opts.body ? { 'Content-Type': 'application/json' } : {}) } });
     const j = await r.json().catch(() => ({}));

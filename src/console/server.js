@@ -537,6 +537,26 @@ function mountDashboard(app, bots = {}) {
     if (out.error) return res.status(404).json(out);
     res.json({ ...out, list: require('../core/priorityCustomers').list() });
   });
+  // ENQUIRY VS FULFILMENT, LIVE AND EARLIER DAYS (founder, 19 Dec; core/fulfilmentView): the 9 pm PDF's figures.
+  const fulfilment = (what) => async (req, res) => {
+    const view = require('../core/fulfilmentView');
+    const day = String(req.query.day || '') || view.today();
+    if (!view.valid(day)) return res.status(400).json({ error: 'Pick a day from the calendar.' });
+    res.set('Cache-Control', 'no-store');
+    try {
+      await what(view, { day, priority: req.query.priority === '1' }, res);
+    } catch (e) {
+      store.log('report', 'fulfilment on the dashboard: ' + String((e && e.message) || e).slice(0, 160));
+      res.status(500).json({ error: 'The report could not be made. Try again in a minute.' });
+    }
+  };
+  app.get('/api/fulfilment', guard, fulfilment(async (view, q, res) => res.json({ ...(await view.day(q.day, q)), at: new Date().toISOString() })));
+  app.get('/api/fulfilment/days', guard, fulfilment(async (view, q, res) => res.json({ today: view.today(), days: await view.history(q) })));
+  app.get('/api/fulfilment/pdf', guard, fulfilment(async (view, q, res) => {
+    const buf = await require('../core/brandFulfilment').pdf(await view.day(q.day, q));
+    res.set('Content-Disposition', `attachment; filename="Cartrends enquiry vs fulfilment ${q.day}${q.priority ? ' priority customers' : ''}.pdf"`);
+    res.type('application/pdf').send(buf);
+  }));
   app.get('/api/customer-groups/queue', guard, (req, res) => res.json(require('../core/autoGroup').queueView()));
   app.put('/api/customer-groups/queue', guard, express.json({ limit: '64kb' }), (req, res) => {
     const by = String((req.body && req.body.by) || '').trim().slice(0, 40) || (isSuper(req) ? 'Super Admin' : 'an admin');

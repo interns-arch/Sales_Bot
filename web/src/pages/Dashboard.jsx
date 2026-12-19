@@ -610,7 +610,7 @@ const TOOLS = [
   ['poc', Phone, 'POC numbers', "Customers' other order numbers"],
   ['agents', Users, 'Sales agents', 'Who the bot treats as staff'],
   ['groups', Users, 'Customer groups', 'Live: groups made, active and quiet; add or remove people'],
-  ['priority', Star, 'Priority customers', 'Your top 100 customers, in order; admins told of their orders and complaints'],
+  ['priority', Star, 'Priority customers', 'Live enquiry vs fulfilment report with previous days, and your top 100 customers in order'],
   ['memory', Brain, 'Customer memory', 'What the bot remembers about each chat: profile (editable) and past conversations'],
   ['stock', Package, "Today's stock", 'Complete stock file and brand-wise PDFs to download'],
   ['trend', TrendingUp, 'Parts & stock', 'Live part trend with the daily stock plan: enquiries and orders by month, out of stock, what to order — with filters'],

@@ -123,9 +123,9 @@ async function build(now = new Date(), deps = {}) {
 async function pdf(r) {
   const doc = new PDFDocument({ size: 'A4', margin: 30, info: { Title: `Brand-wise enquiry vs fulfilment — ${r.ymd}` } });
   const day = r.ymd.split('-').reverse().join('/');
-  heading(doc, 'BRAND-WISE ENQUIRY VS FULFILMENT', `${day} · ${r.total.enquiries} part enquiries · ${r.total.pct}% fulfilled from stock`);
+  heading(doc, 'BRAND-WISE ENQUIRY VS FULFILMENT', `${day}${r.priority ? ' · priority customers only' : ''} · ${r.total.enquiries} part enquiries · ${r.total.pct}% fulfilled from stock`);
   if (!r.brands.length) {
-    doc.font('Helvetica').fontSize(10).text('No part enquiries today.');
+    doc.font('Helvetica').fontSize(10).text('No part enquiries on this day.');
     return toBuffer(doc);
   }
   table(
@@ -149,7 +149,7 @@ async function pdf(r) {
     .font('Helvetica')
     .fontSize(8)
     .fillColor('#444')
-    .text(`Fulfilment % = in stock ÷ enquiries. Part stock = some, not all, of the quantity asked. One customer asking the same part again today counts once (${r.repeats} repeat(s) left out). ${r.notIdentified} enquiry(ies) not matched to a known part are not counted.`)
+    .text(`Fulfilment % = in stock ÷ enquiries. Part stock = some, not all, of the quantity asked. One customer asking the same part again the same day counts once (${r.repeats} repeat(s) left out). ${r.notIdentified} enquiry(ies) not matched to a known part are not counted.`)
     .fillColor('#000');
 
   // PART-WISE, WHO ASKED: every part number, each customer who asked it, how many, and what we had. Not fulfilled first.
@@ -199,4 +199,4 @@ async function send(bot, now = new Date(), deps = {}) {
   return { enquiries: r.total.enquiries, pct: r.total.pct, sent };
 }
 
-module.exports = { build, pdf, caption, send, _brandFromName: brandFromName };
+module.exports = { build, pdf, caption, send, _brandFromName: brandFromName, _brandsFromDb: brandsFromDb };

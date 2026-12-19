@@ -100,13 +100,24 @@ const OPEN_PATHS = new Set(['/webhook/wa', '/login', '/logout', '/dashboard', '/
 function loginPage(msg, next) {
   const esc = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   // THE SIGN-IN (founder, 12 Nov: "make grediant on login"): a deep red-to-black field, the form on a white card.
+  // A LIVE GRADIENT (founder, 19 Dec: "create a live gradient background of login page"): the field shifts slowly
+  // and three blurred red lights drift across it; still for anyone whose device asks for reduced motion.
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in · Cartrends AutoFlow</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px 16px;color:#171717;font:14px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased;
-background:radial-gradient(900px 520px at 12% 8%,rgba(180,35,47,.55),transparent 60%),radial-gradient(700px 480px at 92% 96%,rgba(143,29,40,.45),transparent 62%),linear-gradient(135deg,#141414 0%,#1e1213 48%,#3a1418 100%)}
-.wrap{width:100%;max-width:400px}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px 16px;color:#171717;font:14px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased;background:#141414}
+.bg{position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none;background:linear-gradient(125deg,#141414,#1e1213,#3a1418,#22090c,#141414);background-size:320% 320%;animation:shift 22s ease-in-out infinite}
+.bg i{position:absolute;display:block;border-radius:50%;filter:blur(80px);will-change:transform}
+.bg i:nth-child(1){width:560px;height:560px;top:-160px;left:-140px;background:#b4232f;opacity:.55;animation:drift1 18s ease-in-out infinite alternate}
+.bg i:nth-child(2){width:480px;height:480px;bottom:-180px;right:-140px;background:#8f1d28;opacity:.6;animation:drift2 23s ease-in-out infinite alternate}
+.bg i:nth-child(3){width:380px;height:380px;top:38%;left:58%;background:#e0636d;opacity:.22;animation:drift3 27s ease-in-out infinite alternate}
+@keyframes shift{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
+@keyframes drift1{to{transform:translate(34vw,26vh) scale(1.18)}}
+@keyframes drift2{to{transform:translate(-30vw,-22vh) scale(1.22)}}
+@keyframes drift3{to{transform:translate(-42vw,-14vh) scale(.82)}}
+@media (prefers-reduced-motion:reduce){.bg,.bg i{animation:none}}
+.wrap{position:relative;z-index:1;width:100%;max-width:400px}
 .brand{display:flex;align-items:center;gap:10px;margin:0 0 22px;color:#fff;font-size:13px;font-weight:600;letter-spacing:.04em}
 .brand i{width:3px;height:18px;border-radius:2px;background:#e0636d}.brand span{font-weight:400;color:rgba(255,255,255,.62)}
 form{background:#fff;border-radius:10px;padding:28px;box-shadow:0 24px 60px rgba(0,0,0,.35)}
@@ -123,7 +134,7 @@ button:hover{filter:brightness(1.08)}
 .err{margin-top:12px;padding:8px 10px;border-left:2px solid #b4232f;background:#f8edee;color:#8f1d28;font-size:13px}
 .foot{margin-top:18px;text-align:center;color:rgba(255,255,255,.5);font-size:12px}
 </style></head>
-<body><div class="wrap"><div class="brand"><i></i>CARTRENDS <span>AutoFlow</span></div>
+<body><div class="bg" aria-hidden="true"><i></i><i></i><i></i></div><div class="wrap"><div class="brand"><i></i>CARTRENDS <span>AutoFlow</span></div>
 <form method="post" action="/login"><h1>Sign in</h1><p>Enter your admin or super admin password.</p>
 <label for="key">Password</label><div class="pw"><input id="key" type="password" name="key" autofocus autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="••••••••"><button type="button" class="eye" id="eye" aria-label="Show password" title="Show password">Show</button></div><input type="hidden" name="next" value="${esc(next)}">
 <button type="submit">Open</button>${msg ? `<div class="err">${esc(msg)}</div>` : ''}</form>

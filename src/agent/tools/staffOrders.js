@@ -673,6 +673,8 @@ const partDetails = tool(
       store.log('staff-tools', `${c.chatId}: part_details failed: ` + String((e && e.message) || e).slice(0, 80));
       return JSON.stringify({ error: 'the dealer portal did not answer — say you are checking and try again shortly' });
     }
+    // Looked up is asked (core/inquiries.recordAsked); a search's several matches are not all asked for.
+    if (options !== true) require('../../core/inquiries').recordAsked(lines, { customer: c.phone, chatId: c.chatId });
     // THE SAME PART UNDER ITS OTHER NUMBERS (core/partFamily): all of them, numbered
     // when one thing was asked. Not on their pick from such a list.
     const askedCount = wanted.length;
@@ -790,6 +792,7 @@ const rightNumber = tool(
       return JSON.stringify({ error: 'the dealer portal did not answer — nothing learned yet; try again shortly' });
     }
     if (!line || line.source === 'unidentified' || line.source === 'unknown') return JSON.stringify({ learned: false, why: `the Dealer Portal does not know ${pn} either — ask them to check it` });
+    require('../../core/inquiries').recordAsked([line], { customer: c.phone, chatId: c.chatId });
     let by = null;
     try {
       by = require('../../core/staffDirectory').whoIsSync(c.phone).name || null;
@@ -821,7 +824,7 @@ const useSimilar = tool(
   async ({ asked, partNo, qty }, config) => {
     const c = cfgOf(config);
     if (!c.chatId || !salesOrder.activeCustomer(c.chatId)) return NOT_CHOSEN;
-    const added = JSON.parse(await addToOrder.invoke({ items: [{ partNumber: partNo, qty: Number(qty) || 1 }], confirmed: true }, config));
+    const added = JSON.parse(await addToOrder.invoke({ items: [{ partNumber: partNo, qty: Number(qty) || 1 }], confirmed: true }, { ...config, configurable: { ...(config && config.configurable), notAsked: true } }));
     require('../../core/knowledge').learnAlias(asked, partNo, 'agent');
     require('../../core/parts').rememberPhrase({ phrase: asked, partNo, partName: null, source: 'agent' }).catch(() => {});
     store.log('staff-tools', `${c.chatId}: use_similar ${asked} -> ${partNo} (learned)`);

@@ -262,6 +262,8 @@ const addToOrder = tool(
     }
     // Checked at the line's new total; what is added is still what they asked.
     resolved = resolved.map((r, n) => (r && wanted[n] ? { ...r, qty: Number(wanted[n].qty) || 1 } : r));
+    // An enquiry too (core/inquiries.recordAsked) — not a yes to our own offer, nor a list, which keeps its own.
+    if (!((config && config.configurable) || {}).notAsked) require('../../core/inquiries').recordAsked(resolved, { customer: ctx.phone, chatId: ctx.chatId });
 
     // ONE MESSAGE ADDS A PART ONCE (founder, 5 Nov; live, Vinod Automobile, ORD-1667: "41800M67L02 3pcs"
     // was put in by the stock check and again by the agent, with confirmed, so 3 became 6 and the order

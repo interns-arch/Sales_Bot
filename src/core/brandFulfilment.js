@@ -82,7 +82,12 @@ async function build(now = new Date(), deps = {}) {
   };
   // One customer, one part, one day: the last answer counts. Two agents asking for the same customer are that one customer
   // (live 16 Dec: Priyanka Motors listed twice, via Ronak and via Amit Kumar).
-  const custKey = (r) => (r.forCustomer && nm.staff(r.customer) ? 'for:' + String(r.forCustomer).toUpperCase() : r.customer || r.chatId || '?');
+  // And the customer asking too, from their number, their group or through an agent (founder, 19 Dec: "Fix the counting";
+  // live 18 Dec: M/S Khalsa Motors and "M/S Khalsa Motors (via Ronak)", 13 of 128 counted twice): one customer by name.
+  const custKey = (r) => {
+    const name = nm.customer(r.customer, r.chatId) || (r.forCustomer && nm.staff(r.customer) ? r.forCustomer : null);
+    return name ? 'c:' + clean(name, 120).toUpperCase() : r.customer || r.chatId || '?';
+  };
   const once = new Map();
   for (const r of usable.slice().sort((a, b) => String(a.at).localeCompare(String(b.at)))) {
     once.set(custKey(r) + '|' + keyOf(r.partNo), r);

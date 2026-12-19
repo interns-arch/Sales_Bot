@@ -3795,6 +3795,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         if (st.ctx) order.portalCustomer = st.ctx;
         const unit = q.unit === 'box' ? 'box' : 'pcs';
         orders.addLines(order, [{ ...line, requested: q.asked, unit }]);
+        inquiries.recordAsked([line], { customer: m.from, chatId: m.chatId });
         lead = t(`Added ${q.partNo} x${q.qty} ${unit}.`, `${q.partNo} x${q.qty} ${unit} order mein daal diya.`);
       } else {
         lead = t(`Sorry, ${q.partNo} could not be added right now.`, `Sorry, ${q.partNo} abhi add nahi ho paya.`);
@@ -12732,6 +12733,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
     const said = [];
     if (made.length) {
       const got = await availability.resolve(made.map((p) => ({ item: p.partNo, qty: p.qty, requested: p.partNo })), ctx).catch(() => []);
+      inquiries.recordAsked(got, { customer: m.from, chatId: m.chatId });
       const usable = got.filter((l) => l && l.source !== 'unidentified' && l.source !== 'unknown');
       if (usable.length) {
         if (q.mode === 'draft') {

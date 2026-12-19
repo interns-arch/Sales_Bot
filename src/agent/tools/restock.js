@@ -32,7 +32,7 @@ const restockOffer = tool(
     restockWatch.closeOffer(ctx.chatId);
     const items = o.parts.filter((p) => p.qty > 0).map((p) => ({ partNumber: p.partNo, qty: p.qty }));
     const { addToOrder, confirmOrder } = require('./orders');
-    const added = JSON.parse(await addToOrder.invoke({ items, confirmed: true }, config));
+    const added = JSON.parse(await addToOrder.invoke({ items, confirmed: true }, { ...config, configurable: { ...(config && config.configurable), notAsked: true } }));
     if (!added || !added.addedToCart) return JSON.stringify({ added: false, cart: added, note: 'The parts could not be put in the cart: say so in a line and ask them to send the part numbers again.' });
     // The Draft SO with the price, as for every order; their "haan" to it punches.
     const draft = JSON.parse(await confirmOrder.invoke({}, config));

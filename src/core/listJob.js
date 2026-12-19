@@ -489,7 +489,7 @@ async function steps(bot, job) {
     checkOpen(job);
     jobs.set(job.chatId, job);
   };
-  const cfg = { configurable: { bot, chatId: job.chatId, phone: job.phone, customer: job.customer } };
+  const cfg = { configurable: { bot, chatId: job.chatId, phone: job.phone, customer: job.customer, notAsked: true } };
   const numbers = job.list.filter((x) => looksLikeNumber(x.text));
   const words = job.list.filter((x) => !looksLikeNumber(x.text));
 
@@ -808,7 +808,7 @@ async function finish({ bot, chatId, phone, items, answers, part = null }) {
   }
   const customer = (job && job.customer) || require('./salesOrder').activeCustomer(chatId);
   if (!customer || !bot) return;
-  const cfg = { configurable: { bot, chatId, phone, customer } };
+  const cfg = { configurable: { bot, chatId, phone, customer, notAsked: true } };
   const add = [];
   const notAvailable = [];
   for (const it of items || []) {

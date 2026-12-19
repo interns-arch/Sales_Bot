@@ -1495,6 +1495,7 @@ async function resolveWithAnswer(e, chosen, source) {
   const phone = e.customerPhone || String(e.chatId || '').replace(/^sim-/, '');
   const order = orders.getOrCreateDraft(e.chatId, phone);
   orders.addLines(order, [line]);
+  require('./inquiries').recordAsked([line], { customer: phone, chatId: e.chatId });
   // Confirm is asked ONCE, at the end, as everywhere else — not "Reply *YES*"
   // under a reprinted cart. That wording was taken out of every other message
   // and had survived only here.

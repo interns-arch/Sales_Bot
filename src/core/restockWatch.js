@@ -39,6 +39,7 @@ function waiting(now = Date.now(), days = LOOK_BACK_DAYS) {
       q &&
       q.chatId &&
       q.partNo &&
+      !q.countOnly && // kept for the reports only (core/inquiries.recordAsked)
       now - Date.parse(q.at) < days * DAY &&
       (q.outcome === 'na' || q.outcome === 'partial'),
   );

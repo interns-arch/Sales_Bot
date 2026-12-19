@@ -56,7 +56,7 @@ async function answer({ action }, config, staff) {
   }
   if (staff) {
     const { addToOrder } = require('./staffOrders');
-    const added = JSON.parse(await addToOrder.invoke({ items: items.map((i) => ({ partNumber: i.partNumber, qty: i.qty })), forThisCustomer: true }, config));
+    const added = JSON.parse(await addToOrder.invoke({ items: items.map((i) => ({ partNumber: i.partNumber, qty: i.qty })), forThisCustomer: true }, { ...config, configurable: { ...(config && config.configurable), notAsked: true } }));
     enquiry.close(chatId, s.buyerId, 'ordered');
     return JSON.stringify({ ...added, enquiryOrdered: true, note: 'The enquiry\'s parts are in the cart (only what is in stock is punched). Paste "show" if there is one; then go on as for any order (place_order on their yes).' });
   }
@@ -73,7 +73,7 @@ async function answer({ action }, config, staff) {
     /* only a list of what was shown */
   }
   const { addToOrder, confirmOrder } = require('./orders');
-  const added = JSON.parse(await addToOrder.invoke({ items: items.map((i) => ({ partNumber: i.partNumber, qty: i.qty })), confirmed: true }, config));
+  const added = JSON.parse(await addToOrder.invoke({ items: items.map((i) => ({ partNumber: i.partNumber, qty: i.qty })), confirmed: true }, { ...config, configurable: { ...(config && config.configurable), notAsked: true } }));
   if (!added || !added.addedToCart) return JSON.stringify({ added: false, cart: added, note: 'The parts could not be put in the cart: say so in a line and ask them to send the part numbers again.' });
   enquiry.close(chatId, s.buyerId, 'ordered');
   store.log('enquiry', `${chatId}: yes — ${items.map((i) => `#${i.n} ${i.partNumber} x${i.qty} (${i.available} in stock)`).join(', ')}`);

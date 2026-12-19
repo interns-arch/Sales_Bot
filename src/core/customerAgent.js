@@ -15,14 +15,34 @@ const HOUR_MS = 60 * 60 * 1000;
 
 const firstWord = (s) => String(s || '').trim().split(/[\s_]+/)[0].toLowerCase();
 
-// One of our sales team, by first name.
-async function teamMember(want) {
+// One of our sales team, by name. TWO WITH THE SAME FIRST NAME (founder, 19 Dec: "anil sales agent open customer but
+// bot add diffrent anil on group why?" — live, M s motors 9066: the portal's agent was anil_sahani_sales, Anil Kumar
+// Sahani …8625, and the first "Anil" on the team, …6361, was put in the group and told): the one whose name holds
+// every other word of it; none or two, nobody — never the first one found.
+const nameWords = (s) => String(s || '').toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 1 && !/^(sales|sale|mobile|sir|ji|mr)$/.test(w));
+async function teamMember(fullName) {
+  const want = firstWord(fullName);
   if (!want) return null;
   const staff = require('./staffDirectory');
   const ourOwn = require('./agentMap').ourOwn;
+  const found = [];
   for (const p of config.salesTeamNumbers || []) {
     const who = await staff.whoIs(p).catch(() => staff.whoIsSync(p));
-    if (who && who.name && firstWord(who.name) === want && !ourOwn(p)) return { name: who.name, phone: store.normPhone(p) };
+    if (who && who.name && firstWord(who.name) === want && !ourOwn(p) && !found.some((f) => f.phone === store.normPhone(p))) found.push({ name: who.name, phone: store.normPhone(p) });
+  }
+  if (found.length <= 1) return found[0] || null;
+  const rest = nameWords(fullName).slice(1);
+  const fit = rest.length ? found.filter((f) => rest.every((w) => nameWords(f.name).includes(w))) : [];
+  return fit.length === 1 ? fit[0] : null;
+}
+
+// The team number whose OWN portal login is exactly this one (DEALER_PORTAL_STAFF_LOGINS and the dashboard's agents).
+function memberByLogin(login) {
+  const want = String(login || '').trim().toLowerCase();
+  if (!want) return null;
+  const ourOwn = require('./agentMap').ourOwn;
+  for (const [p, l] of Object.entries((config.dealerPortal && config.dealerPortal.staffLogins) || {})) {
+    if (l && String(l.username || '').trim().toLowerCase() === want && !ourOwn('91' + String(p).slice(-10))) return '91' + String(p).slice(-10);
   }
   return null;
 }
@@ -45,14 +65,21 @@ async function agentFor(accountId, customerName) {
     // label and its number was Ashok's. The login is matched by name on our own sales team; the group only when
     // there is no login, or the login is nobody on our team.
         const login = mapLogin || (acct && acct.achead2name) || '';
-    if (login) value = await teamMember(firstWord(staff._nameFromUsername ? staff._nameFromUsername(login) || login : login));
+    if (login) {
+      // The login itself first: the agent who has it, exactly.
+      const p = memberByLogin(login);
+      if (p) {
+        const who = await staff.whoIs(p).catch(() => staff.whoIsSync(p));
+        value = { name: (who && who.name) || (staff._nameFromUsername && staff._nameFromUsername(login)) || login, phone: p };
+      } else value = await teamMember(staff._nameFromUsername ? staff._nameFromUsername(login) || login : login);
+    }
     const group = String((map && map.GroupName) || (acct && acct.group_name) || '');
     const g = value ? null : group.match(/Agent\s*([A-Za-z .]+?)\s*-\s*\+?(\d[\d ]{9,})/i);
     if (g) value = { name: g[1].trim(), phone: '91' + g[2].replace(/\D/g, '').slice(-10) };
     // The portal gives the bot's own number (core/agentMap): the same person on our own sales team, by name.
     if (value && require('./agentMap').ourOwn(value.phone)) {
       const named = value.name;
-      value = await teamMember(firstWord(named));
+      value = await teamMember(named);
       store.log('agent', `account ${id}: the portal gives ${named} our own bot's number — ${value ? 'using their number on our sales team' : 'not on our sales team, so nobody by that name'}`);
     }
   } catch (e) {

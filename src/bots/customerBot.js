@@ -5321,8 +5321,37 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     // THE GSTIN ASKED AGAIN, JUST BEFORE THE ACCOUNT IS MADE (founder, 19 Nov; live, RUDRANSH AUTOMOTIVE: the form's
     // check could not be made while the portal was down). Already another account's: nothing is created, the approver
     // is told whose. (Not when this request's own earlier try made it — that approval is carried on.)
+    // OUR VENDOR'S GSTIN (founder, 19 Dec: PARNAMI ENTERPRISES, WA-MXPTO9LG — the GSTIN is our supplier's on the
+    // portal, and five OKs each failed "already on the portal" while the bot found no such customer): said as it is,
+    // and the request is no longer put in front of the approver every day until the portal team makes that vendor a
+    // customer too. An OK after that creates it as usual.
+    const vendorBlocked = async (name) => {
+      const firm = req.answers.name || decision.requestId;
+      const first = !req.vendorBlock;
+      customerCreate.markDone(decision.requestId, { vendorBlock: { name: name || null, at: Date.now() } });
+      store.log(this.key, `${decision.requestId}: GSTIN ${req.answers.gstNo} is our vendor ${name || ''}'s on the portal — not created`);
+      if (first) {
+        await this.tellAccountAgent(req, (tt) =>
+          tt(
+            `${firm} (${decision.requestId}) could not be opened yet: its GST ${req.answers.gstNo} is on the Dealer Portal as our vendor (supplier)${name ? ' *' + name + '*' : ''}. The portal team has to mark that vendor as a customer too; then the account is opened on the same request.`,
+            `${firm} (${decision.requestId}) abhi nahi khula: iska GST ${req.answers.gstNo} Dealer Portal pe hamare vendor (supplier)${name ? ' *' + name + '*' : ''} ke naam se hai. Portal team us vendor ko customer bhi bana de, tab isi request pe account khul jayega.`,
+          ),
+        ).catch(() => {});
+      }
+      return reply(
+        t(
+          `${decision.requestId} was NOT created: GST ${req.answers.gstNo} is on the Dealer Portal as our vendor (supplier)${name ? ' *' + name + '*' : ''}, not as a customer — the portal allows one account per GST. Ask the portal team to mark that vendor as a customer too, then send *OK ${decision.requestId}* again. Until then it will not be sent to you every day.`,
+          `${decision.requestId} nahi bana: GST ${req.answers.gstNo} Dealer Portal pe hamare vendor (supplier)${name ? ' *' + name + '*' : ''} ke naam se hai, customer ke naam se nahi — portal ek GST pe ek hi account banne deta hai. Portal team se us vendor ko customer bhi banwaiye, phir dobara *OK ${decision.requestId}* bhejiye. Tab tak ye roz dobara nahi bhejunga.`,
+        ),
+      );
+    };
+    if (decision.yes && req.answers && req.answers.gstNo && portal.gstIsVendor(req.answers.gstNo)) {
+      const g = await portal.gstTakenNow(req.answers.gstNo).catch(() => ({ dup: null }));
+      if (g && g.dup === true && g.vendor) return vendorBlocked(g.name);
+    }
     if (decision.yes && req.answers && req.answers.gstNo && req.answers.gstVerified !== false && !(req.createTried && req.createTried.length)) {
       const g = await portal.gstTakenNow(req.answers.gstNo).catch(() => ({ dup: null }));
+      if (g && g.dup === true && g.vendor) return vendorBlocked(g.name);
       if (g && g.dup === true) {
         store.log(this.key, `${decision.requestId}: GSTIN ${req.answers.gstNo} is already ${g.name || 'another account'} on the portal — not created`);
         return reply(
@@ -5596,6 +5625,11 @@ The name "${req.answers.name}" was already another customer's on the portal, so 
           return reply(t(`The Dealer Portal did not create ${req.answers.name || decision.requestId} just now. Your approval is saved — I will try again in a few minutes, and if it still does not go through the admins will be told to check its details.`, `Dealer Portal ne abhi ${req.answers.name || decision.requestId} ka account nahi banaya. Aapka approval save hai — thodi der mein dobara try karunga; phir bhi na bana to admin ko details check karne ke liye bata dunga.`));
         }
         return reply(t(`The Dealer Portal is not answering right now, so ${req.answers.name || decision.requestId} is not created yet. Your approval is saved — it will be created by itself as soon as the portal is back, and you will be told here.`, `Dealer Portal abhi jawab nahi de raha, isliye ${req.answers.name || decision.requestId} abhi nahi bana. Aapka approval save hai — portal chalte hi apne aap ban jayega aur yahin bata dunga.`));
+      }
+      // "GST Number already exists" and the GSTIN is our vendor's: said so (above), not "it is already on the portal".
+      if (/GST Number already exists/i.test(why) && req.answers && req.answers.gstNo) {
+        const g = await portal.gstTakenNow(req.answers.gstNo).catch(() => ({ dup: null }));
+        if (g && g.dup === true && g.vendor) return vendorBlocked(g.name);
       }
       // THE FIRM ALREADY HAS AN ACCOUNT with this email (founder, 18 Dec): said so, and the request closed.
       if (/^FIRM_EXISTS/.test(why)) {
@@ -9240,6 +9274,14 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     }
     const ids = this.openApprovals()
       .filter((id) => /^(WA|DSC|DSB|CLD)-/.test(id) && this.mayDecide(id, p))
+      // Waiting on the portal team to make a vendor a customer (vendorBlocked): not sent every day — the console's
+      // "send again" still sends it.
+      .filter((id) => {
+        if (now || !/^WA-/.test(id)) return true;
+        const f = customerCreate.parked(id);
+        const gst = f && f.answers && f.answers.gstNo;
+        return !(gst && portal.gstIsVendor(gst));
+      })
       .filter((id) => {
         const ms = sentAt(id);
         return now || (ms && day(ms) !== today);

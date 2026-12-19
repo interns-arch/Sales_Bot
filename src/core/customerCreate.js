@@ -1685,6 +1685,19 @@ async function refuseIfTaken(form, field, value, t) {
   // not something anyone who types one in should be able to read.
   if (field === 'gstNo') {
     open.delete(form.chatId);
+    // OUR VENDOR'S GSTIN (19 Dec, PARNAMI ENTERPRISES): there is no customer to take the order on — the portal team
+    // has to make that vendor a customer too. Said to the agent as it is.
+    if (form.byName && r.vendor) {
+      return {
+        reply: t(
+          `This GST number is on the Dealer Portal as our vendor (supplier)${r.name ? ' *' + r.name + '*' : ''}, not as a customer, and the portal allows one account per GST. Ask the portal team to mark that vendor as a customer too — then fill the new account again.`,
+          `Ye GST number Dealer Portal pe hamare vendor (supplier)${r.name ? ' *' + r.name + '*' : ''} ke naam se hai, customer ke naam se nahi — aur portal ek GST pe ek hi account banne deta hai. Portal team se us vendor ko customer bhi banwaiye, phir naya account dobara bhariye.`,
+        ),
+        done: false,
+        closed: true,
+        form,
+      };
+    }
     if (form.byName) {
       return {
         reply: t(

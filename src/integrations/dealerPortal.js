@@ -655,7 +655,12 @@ const GST_INDEX_TTL_MS = 6 * 60 * 60 * 1000;
 // already a customer's: a GSTIN missing from an old list is still "could not check", never "free".
 const gstIndexFile = () => require('path').join(config.dataDir, 'gst-index.json');
 const gstIndex = {
-  map: null, // GSTIN -> customer name
+  map: null, // GSTIN -> customer name (or, for a vendor's GSTIN, the vendor's name)
+  // OUR VENDORS' GSTINs (founder, 19 Dec: PARNAMI ENTERPRISES, WA-MXPTO9LG — its GSTIN is our supplier's, vendor CT_PE,
+  // and the portal refused the customer five times with "GST Number already exists" while the bot, reading only the
+  // customer list, found nobody). A vendor's GSTIN cannot be opened as a customer until the portal team marks that
+  // vendor a customer too.
+  vendors: new Set(),
   at: 0,
   building: null,
   saved: undefined, // the list on disk: Map | null
@@ -671,7 +676,7 @@ const gstIndex = {
     if (this.saved === undefined) {
       try {
         const j = JSON.parse(require('fs').readFileSync(gstIndexFile(), 'utf8'));
-        this.saved = { map: new Map(j.entries || []), at: Number(j.at) || 0 };
+        this.saved = { map: new Map(j.entries || []), at: Number(j.at) || 0, vendors: new Set(j.vendors || []) };
       } catch (_) {
         this.saved = null;
       }
@@ -693,18 +698,34 @@ const gstIndex = {
           const g = String((r && r.gst_no) || '').trim().toUpperCase();
           if (g && g !== 'NULL') map.set(g, r.name || null);
         }
+        // The vendors (847 rows, one quick read): a GSTIN that is a vendor's and not a customer's.
+        const vendors = new Set();
+        try {
+          const vd = await api('GET', '/users/vendors/list', null, true, 'admin', 120000);
+          const vrows = Array.isArray(vd) ? vd : (vd && (vd.items || vd.data || vd.results)) || [];
+          for (const r of vrows) {
+            const g = String((r && r.gst_no) || '').trim().toUpperCase();
+            if (!g || g === 'NULL' || map.has(g)) continue;
+            map.set(g, r.name || null);
+            vendors.add(g);
+          }
+        } catch (e) {
+          // Without it a vendor's GSTIN is only missed, as before: the customer GSTINs still answer.
+          store.log('portal', 'vendor GSTINs not read: ' + String((e && e.message) || e).slice(0, 100));
+        }
+        this.vendors = vendors;
         this.map = map;
         this.at = Date.now();
         try {
           const fs = require('fs');
           fs.mkdirSync(require('path').dirname(gstIndexFile()), { recursive: true });
-          fs.writeFileSync(gstIndexFile() + '.tmp', JSON.stringify({ at: this.at, entries: [...map.entries()] }));
+          fs.writeFileSync(gstIndexFile() + '.tmp', JSON.stringify({ at: this.at, entries: [...map.entries()], vendors: [...vendors] }));
           fs.renameSync(gstIndexFile() + '.tmp', gstIndexFile());
-          this.saved = { map, at: this.at };
+          this.saved = { map, at: this.at, vendors };
         } catch (e) {
           store.log('portal', 'GSTIN index not saved to disk: ' + String((e && e.message) || e).slice(0, 80));
         }
-        store.log('portal', `GSTIN index built: ${map.size} GSTIN(s) from ${rows.length} customer(s) in ${((Date.now() - t0) / 1000).toFixed(0)}s`);
+        store.log('portal', `GSTIN index built: ${map.size} GSTIN(s) from ${rows.length} customer(s) and ${vendors.size} vendor GSTIN(s) in ${((Date.now() - t0) / 1000).toFixed(0)}s`);
         // The same 85-second read gives every customer's AGENT (group_name,
         // "Agent Jagdish- 8700390286"): kept for the agent-wise reports
         // (core/agentMap) instead of reading the list a second time.
@@ -1854,16 +1875,28 @@ module.exports = {
   async gstTakenNow(gstNo) {
     const g = String(gstNo || '').toUpperCase();
     if (!g) return { dup: false };
-    if (isMock()) return (mockDuplicates.find((d) => String(d.gstNo || '').toUpperCase() === g) ? { dup: true, name: (mockDuplicates.find((d) => String(d.gstNo || '').toUpperCase() === g) || {}).name || null } : { dup: false });
+    if (isMock()) {
+      const d = mockDuplicates.find((x) => String(x.gstNo || '').toUpperCase() === g);
+      return d ? { dup: true, name: d.name || null, vendor: !!d.vendor } : { dup: false };
+    }
     let idx = gstIndex.ready();
     if (!idx) idx = await Promise.race([gstIndex.refresh(), new Promise((r) => setTimeout(() => r(null), 60000))]).catch(() => null);
     if (!idx) {
       const old = gstIndex.lastGood();
       const hit = old && old.map.get(g);
-      return hit ? { dup: true, name: hit, fromSavedList: old.at } : { dup: null };
+      return hit ? { dup: true, name: hit, fromSavedList: old.at, vendor: !!(old.vendors && old.vendors.has(g)) } : { dup: null };
     }
     const hit = idx.get(g);
-    return hit ? { dup: true, name: hit } : { dup: false };
+    return hit ? { dup: true, name: hit, vendor: gstIndex.vendors.has(g) } : { dup: false };
+  },
+  // Is this GSTIN one of our vendors' (not a customer's), as the last list read says? Never waits: false when unknown.
+  gstIsVendor(gstNo) {
+    const g = String(gstNo || '').toUpperCase();
+    if (!g) return false;
+    if (isMock()) return !!mockDuplicates.find((d) => d.vendor && String(d.gstNo || '').toUpperCase() === g);
+    if (gstIndex.map) return gstIndex.vendors.has(g);
+    const old = gstIndex.lastGood();
+    return !!(old && old.vendors && old.vendors.has(g));
   },
   _setGstIndex: (pairs) => { gstIndex.map = new Map(pairs || []); gstIndex.at = Date.now(); },
   _setMockOrderLines: (id, lines) => mockOrderLines.set(String(id), lines),
@@ -3022,7 +3055,7 @@ module.exports = {
       );
       if (hit) {
         const field = hit.phone === String(phone) ? 'phone' : 'gstNo';
-        return { dup: true, field, name: hit.name || null, unchecked: email ? ['email'] : [] };
+        return { dup: true, field, name: hit.name || null, vendor: field === 'gstNo' && !!hit.vendor, unchecked: email ? ['email'] : [] };
       }
       return { dup: false, unchecked: email ? ['email'] : [] };
     }
@@ -3071,11 +3104,11 @@ module.exports = {
         gstIndex.refresh();
         const old = gstIndex.lastGood();
         const hit = old && old.map.get(String(gstNo).toUpperCase());
-        if (hit) return { dup: true, field: 'gstNo', name: hit, fromSavedList: old.at, unchecked };
+        if (hit) return { dup: true, field: 'gstNo', name: hit, fromSavedList: old.at, vendor: !!(old.vendors && old.vendors.has(String(gstNo).toUpperCase())), unchecked };
         unchecked.push('gstNo');
       } else {
         const hit = idx.get(String(gstNo).toUpperCase());
-        if (hit) return { dup: true, field: 'gstNo', name: hit, unchecked };
+        if (hit) return { dup: true, field: 'gstNo', name: hit, vendor: gstIndex.vendors.has(String(gstNo).toUpperCase()), unchecked };
       }
     }
 

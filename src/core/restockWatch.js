@@ -252,6 +252,8 @@ async function run(bot, { now = Date.now(), dryRun = false, resolve = null, only
   // What has come in, per chat.
   const byChat = new Map();
   for (const x of list) {
+    // Never in the Sales Invoice group (21 Dec): an old enquiry read there is not told of.
+    if (require('./invoiceGroup').isIt(x.q.chatId)) continue;
     const have = stock.get(ctxKey(x.q.chatId) + '|' + norm(x.q.partNo));
     if (!have || have <= (Number(x.q.available) || 0)) continue; // nothing more than when they asked
     if (orderedOnPortal(x.q)) {

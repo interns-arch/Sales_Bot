@@ -1001,6 +1001,11 @@ Order place karun?`);
     // An Approve / Reject in the collection group (integrations/whapi takes
     // only those from it): decided here, by whoever in it tapped or wrote it.
     if (m.collectionGroup) return require('../core/takeover').asCollection(() => this.collectionDecision(m));
+    // THE SALES INVOICE GROUP: bills only, the bot reads nothing there (core/invoiceGroup.isIt, 21 Dec).
+    if (m && m.chatId && require('../core/invoiceGroup').isIt(m.chatId)) {
+      store.log(this.key, `${m.chatId}: Sales Invoice group — bills only, no reply`);
+      return;
+    }
     // A GROUP A PERSON HAS TAKEN OVER (wa/transport): only its payment work goes
     // on (founder, 2 Nov); anything else stays held for the handover.
     if (m._collectionOnly) {

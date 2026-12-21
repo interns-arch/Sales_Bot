@@ -4,7 +4,7 @@ When a sales agent checks in at a customer's shop and later checks out, the visi
 - **at check-in:** keeps the visit. Nothing is sent to anyone.
 - **at check-out:** reads what the agent wrote about the visit (the "Communication" / visit output) and sends **one short message to that customer's WhatsApp group**. For example, thanks for the visit and a request to post the payment photo in the group on the day they said.
 
-The message never names the agent and never mentions an amount, a due or a credit term.
+The no-order message names the agent and the visit time; the others say "our sales team". No message mentions an amount, a due or a credit term.
 
 ## Address and key
 
@@ -25,7 +25,7 @@ x-api-key: <the key Cartrends gives you — written in the copy sent to the port
 | `buyer_id` | **yes**, or `customer_mobile` | The customer's **account id** (`dealer_portal_customer_id`, not the dealer id). |
 | `customer_mobile` | **yes**, or `buyer_id` | The customer's 10-digit mobile (the "No" in the check-in post). |
 | `customer_name` | optional | For example `Dev Enterprises`. |
-| `agent_name` | optional | For example `Jaibir Sales`. Never shown to the customer. |
+| `agent_name` | recommended | For example `Jaibir Sales`. Shown in the no-order message as "Jaibir Ji". |
 | `agent_login`, `agent_mobile` | optional | The agent's portal login and mobile. |
 | `check_in_at` | **yes** for `check_in` | India time, for example `2026-12-16T12:17:00`. |
 | `check_out_at` | **yes** for `check_out` | India time, for example `2026-12-16T12:40:00`. |
@@ -60,7 +60,7 @@ The bot reads the agent's words, however they are spelt ("Pament Monday ko", "No
 | "Cash", "Upi", "Today give payment" | Thanks. Your payment has been received; we'll confirm here once it's updated in your account. |
 | "Order give on group" | Thanks. Please send your order list (part number and quantity) here; we'll check stock and rate at once. |
 | "Yes order" | Thanks. Your order is noted; we'll confirm here once it's punched. |
-| "No order", "Stocks available" | Thanks. Whenever you need a part, send its part number or photo here; we'll tell you stock and rate at once. |
+| "No order", "Stocks available" | *Jaibir Ji Visited you today at 12:17 PM, we did not receive any Order. Please share us your Order, we shall be happy to Service you.* — and at the next such visit, in turn: *Jaibir Ji Visited you today at 12:17 PM, we understand you did not have any Order at that time. Bataiyega, kuch order ho toh, aapko Material dekar khushi milegi humein.* The name is  without tags like "Sales" / "Mobile"; the time is . With no , the general line: whenever you need a part, send its part number or photo here. |
 | "Owner not available", "Today Shop close" | Our sales team came by today but couldn't meet you. Message here for any part, order or work. |
 | "Cradit issue", "cancel order due to delay supply" (a complaint or problem) | **Nothing.** The team handles it. |
 | Only a topic word ("Payment", "Order"), or anything unclear | **Nothing.** |

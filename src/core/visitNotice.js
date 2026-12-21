@@ -18,6 +18,7 @@ const chatState = require('./chatState');
 const DAY = 24 * 60 * 60 * 1000;
 const done = chatState.slot('visitNotice.done', { maxAgeMs: 30 * DAY }); // visit key -> { at, kind, sent }
 const visits = chatState.slot('visitNotice.visits', { maxAgeMs: 30 * DAY }); // visit key -> the check-in as sent
+const turns = chatState.slot('visitNotice.turn', { maxAgeMs: 120 * DAY }); // group -> which no-order wording went last
 
 const mode = () => {
   const v = String(process.env.VISIT_MESSAGES || 'on').trim().toLowerCase();
@@ -50,6 +51,27 @@ function wordsOf(c) {
     .filter(Boolean)
     .join('\n')
     .slice(0, 600);
+}
+
+// THE AGENT, AS THE CUSTOMER KNOWS HIM (founder, 21 Dec: "<agent name> Ji Visited you today at <Time>"): the name the
+// visit app gives, without the app's tags — "Jaibir Sales" -> "Jaibir", "Amit Sales Mobile" -> "Amit",
+// "Anil Kumar Sahani Sales" -> "Anil Kumar Sahani". null when there is no name left.
+function agentShown(name) {
+  const words = String(name || '').trim().split(/\s+/);
+  const cut = words.findIndex((w) => /^(sales?|mobile|wmax|field|executive|agent)$/i.test(w));
+  const kept = (cut === -1 ? words : words.slice(0, cut)).filter((w) => /^[A-Za-z][A-Za-z.'-]*$/.test(w));
+  if (!kept.length) return null;
+  return kept.map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(' ');
+}
+// "12:17 PM", India time.
+function timeShown(ms) {
+  if (!ms) return null;
+  const d = new Date(ms + 5.5 * 60 * 60 * 1000);
+  let h = d.getUTCHours();
+  const m = String(d.getUTCMinutes()).padStart(2, '0');
+  const pm = h >= 12;
+  h = h % 12 || 12;
+  return `${h}:${m} ${pm ? 'PM' : 'AM'}`;
 }
 
 // -> { ev } | { error }
@@ -104,10 +126,19 @@ async function readWords(words, deps = {}) {
 }
 
 // THE MESSAGE, from what was read. null = nothing goes to the customer (a problem, unclear, or nothing to say).
-function messageFor(read) {
+// ctx: { agent, time, turn } — turn picks which of the founder's two no-order wordings (0 or 1).
+function messageFor(read, ctx = {}) {
   if (!read) return null;
   const k = new Set(read.kinds);
   if (k.has('problem') || k.has('unclear')) return null;
+  // NO ORDER, AND NOTHING ELSE TO SAY (founder, 21 Dec, his own words): the agent by name and the visit time. The two
+  // wordings go in turn per group, so a shop visited every week does not read the same line every time.
+  const onlyNoOrder = k.has('no_order') && !['payment_given', 'payment_later', 'order_coming', 'order_given', 'owner_absent', 'shop_closed'].some((x) => k.has(x));
+  if (onlyNoOrder && ctx.agent && ctx.time) {
+    return ctx.turn === 1
+      ? `${ctx.agent} Ji Visited you today at ${ctx.time}, we understand you did not have any Order at that time. Bataiyega, kuch order ho toh, aapko Material dekar khushi milegi humein.`
+      : `${ctx.agent} Ji Visited you today at ${ctx.time}, we did not receive any Order. Please share us your Order, we shall be happy to Service you.`;
+  }
   if (k.has('owner_absent') || k.has('shop_closed')) {
     return 'Namaste 🙏 Aaj hamari sales team aapke yahan aayi thi, lekin mulaqat nahi ho payi. Kisi bhi part, order ya kaam ke liye yahin message kar dijiye — turant jawab denge.';
   }
@@ -155,21 +186,30 @@ async function onEvent(bot, ev, deps = {}) {
   const { buyerId, chatId } = await groupOf(ev, deps);
   if (!chatId) return say(buyerId ? `account ${buyerId} has no WhatsApp group — nothing sent` : 'no account for this customer — nothing sent');
   const read = await readWords(ev.words, deps);
-  const text = messageFor(read);
+  const turn = Number(turns.get(chatId)) === 0 ? 1 : 0; // the other wording from last time; the first time, the first
+  const ctx = { agent: agentShown(ev.agent), time: timeShown(ev.checkInAt || ev.checkOutAt), turn };
+  const text = messageFor(read, ctx);
+  const named = Boolean(text && ctx.agent && text.startsWith(ctx.agent + ' Ji '));
   if (!text) return say(read ? `read as ${read.kinds.join(', ')} — nothing for the customer` : 'the notes could not be read — nothing sent', { kinds: read && read.kinds });
   if (mode() === 'dry') return say(`DRY — would send to ${chatId}: ${text.replace(/\n+/g, ' ').slice(0, 160)}`, { kinds: read.kinds, text });
   // Taken first: a second call for the same visit while this one is sending sends nothing.
   done.set(ev.key, { at: new Date(now).toISOString(), sent: true, kinds: read.kinds, chatId });
   const transport = bot && bot.transport;
   if (!transport || !transport.sendToChat) return say('the bot is not ready — nothing sent');
-  const id = await transport.sendToChat(chatId, text).catch((e) => (store.log('visit', `${chatId}: not sent — ` + String((e && e.message) || e).slice(0, 100)), null));
+  // The agent named on purpose (founder, 21 Dec): straight to the Whapi group, past the send-time filter that turns
+  // "<name> Ji" into a department for customers (core/teamNames). Every other visit message goes the usual way.
+  const whapi = deps.whapi || require('../integrations/whapi');
+  const wag = named ? whapi.groupOf(chatId) : null;
+  const send = wag ? () => whapi.postToGroup(text, { group: wag }) : () => transport.sendToChat(chatId, text);
+  const id = await send().catch((e) => (store.log('visit', `${chatId}: not sent — ` + String((e && e.message) || e).slice(0, 100)), null));
   if (!id) {
     done.delete(ev.key);
     return { sent: false, why: 'WhatsApp did not take it' };
   }
+  if (named) turns.set(chatId, turn);
   if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, text);
   store.log('visit', `${chatId} ${ev.customer || buyerId}: visit message sent (${read.kinds.join(', ')}) after ${ev.agent || 'an agent'}'s check-out`);
   return { sent: true, chatId, kinds: read.kinds, text };
 }
 
-module.exports = { check, already, onEvent, messageFor, readWords, wordsOf, _done: done, _visits: visits };
+module.exports = { check, already, onEvent, messageFor, readWords, wordsOf, agentShown, timeShown, _done: done, _visits: visits, _turns: turns };

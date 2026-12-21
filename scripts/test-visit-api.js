@@ -29,7 +29,8 @@ const customers = { resolve: async (p) => (String(p).endsWith('7611091413') ? { 
 const sent = [];
 const bot = { transport: { sendToChat: async (chat, text) => { sent.push({ chat, text }); return 'msg-' + sent.length; } }, recordOutgoing: () => {} };
 const NOW = Date.parse('2026-12-16T12:45:00+05:30');
-const deps = { ai, groupCustomer, customers, now: NOW };
+const whapi = { groupOf: (c) => (String(c).startsWith('wag-') ? String(c).slice(4).split('@')[0] : null), postToGroup: async (text, { group }) => { sent.push({ chat: 'wag-' + group + '@whapi', text, direct: true }); return 'w-' + sent.length; } };
+const deps = { ai, groupCustomer, customers, whapi, now: NOW };
 const ev = (o) => { const c = vn.check({ event: 'check_out', check_in_at: '2026-12-16T12:17:00', check_out_at: '2026-12-16T12:40:00', customer_mobile: '7611091413', customer_name: 'Dev Enterprises', agent_name: 'Jaibir Sales', ...o }); if (c.error) throw new Error(c.error); return c.ev; };
 
 (async () => {
@@ -53,13 +54,20 @@ const ev = (o) => { const c = vn.check({ event: 'check_out', check_in_at: '2026-
   check('the same visit again: not sent twice', !r.sent && sent.length === 1, r);
 
   r = await vn.onEvent(bot, ev({ visit_id: 'V2', buyer_id: 8812, communication: 'No order\nStocks available' }), deps);
-  check('no order: thanks + "send part numbers here"', r.sent && /part number ya photo yahin/.test(sent[1].text), sent[1] && sent[1].text);
+  check('no order: the founder\'s first wording, agent and check-in time', r.sent && sent[1].text === 'Jaibir Ji Visited you today at 12:17 PM, we did not receive any Order. Please share us your Order, we shall be happy to Service you.', sent[1] && sent[1].text);
+  check('...posted straight to the group, so the name is not turned into a department', sent[1].direct === true);
   r = await vn.onEvent(bot, ev({ visit_id: 'V3', communication: 'Owner not available' }), deps);
   check('owner not there: "mulaqat nahi ho payi"', r.sent && /mulaqat nahi ho payi/.test(sent[2].text), sent[2] && sent[2].text);
   r = await vn.onEvent(bot, ev({ visit_id: 'V4', communication: 'Order give on group' }), deps);
   check('order coming: asks for the list here', r.sent && /Order ki list/.test(sent[3].text));
   r = await vn.onEvent(bot, ev({ visit_id: 'V5', communication: ['Cash', 'Yes order'] }), deps);
   check('paid and ordered: both said', r.sent && /payment mil gaya/.test(sent[4].text) && /order note ho gaya/.test(sent[4].text), sent[4] && sent[4].text);
+
+  // The next no-order visit to the same group: the other wording.
+  r = await vn.onEvent(bot, ev({ visit_id: 'V2b', check_in_at: '2026-12-16T11:05:00', communication: 'No ordar' }), { ...deps, ai: { ...ai, _model: async () => ({ kinds: ['no_order'] }) } });
+  check('next no-order visit: the second wording', r.sent && /^Jaibir Ji Visited you today at 11:05 AM, we understand you did not have any Order at that time\. Bataiyega, kuch order ho toh, aapko Material dekar khushi milegi humein\.$/.test(sent[sent.length - 1].text), sent[sent.length - 1].text);
+  r = await vn.onEvent(bot, ev({ visit_id: 'V2c', agent_name: '', communication: 'No ordar' }), { ...deps, ai: { ...ai, _model: async () => ({ kinds: ['no_order'] }) } });
+  check('no agent name: the general no-order message', r.sent && /part number ya photo yahin/.test(sent[sent.length - 1].text) && !sent[sent.length - 1].direct, sent[sent.length - 1]);
 
   // ---- nothing to the customer ----
   const n = sent.length;

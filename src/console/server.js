@@ -875,6 +875,39 @@ function mountNotify(app, bots) {
     })();
   });
 
+  // A SALES AGENT'S SHOP VISIT (founder, 21 Dec: "Based on checkOut msg we will send to customer appropriate msg to
+  // customer group ... write a post api for dealer portal"). The order-status key. A check-in is kept; at check-out the
+  // agent's notes are read and one short message goes to the customer's group (core/visitNotice).
+  // docs/api/portal-visit-api.md.
+  //   POST /api/portal/visit  { "event": "check_out", "visit_id": "…", "buyer_id": 8812, "customer_mobile": "…",
+  //                             "check_out_at": "2026-12-16T12:40:00", "communication": ["Payment Monday ko", "No order"] }
+  //   -> 200 { ok: true, results: [{ visit_id, accepted, already?, why? }] } | 400 / 401 / 429 / 503 { ok: false, error }
+  app.post('/api/portal/visit', express.json({ limit: '64kb' }), (req, res) => {
+    const key = (config.portalStatus || {}).apiKey;
+    if (!key) return res.status(503).json({ ok: false, error: 'the Dealer Portal API is not switched on here' });
+    if (tooMany(req)) return res.status(429).json({ ok: false, error: 'too many wrong keys — wait 15 minutes' });
+    if (!sameSecret(req.get('x-api-key') || '', key)) {
+      missed(req);
+      return res.status(401).json({ ok: false, error: 'wrong or missing x-api-key' });
+    }
+    const body = req.body || {};
+    const list = Array.isArray(body.visits) ? body.visits : Array.isArray(body) ? body : [body];
+    if (!list.length || list.length > 50) return res.status(400).json({ ok: false, error: 'send one visit, or "visits" with 1 to 50' });
+    const vn = require('../core/visitNotice');
+    const checked = list.map((x) => vn.check(x));
+    if (list.length === 1 && checked[0].error) return res.status(400).json({ ok: false, error: checked[0].error });
+    const results = checked.map((c, i) =>
+      c.error ? { visit_id: (list[i] || {}).visit_id || null, accepted: false, why: c.error } : { visit_id: c.ev.visitId, accepted: true, ...(c.ev.event === 'check_out' && vn.already(c.ev) ? { already: true } : {}) },
+    );
+    store.log('visit-api', `${list.length} visit(s) — ${caller(req)}: ` + checked.map((c) => (c.error ? 'bad (' + c.error + ')' : `${c.ev.event} ${c.ev.customer || c.ev.buyerId || c.ev.mobile}`)).join(', ').slice(0, 300));
+    res.json({ ok: true, results });
+    // After the answer: the portal never waits for WhatsApp.
+    const bot = bots && bots.customer;
+    (async () => {
+      for (const c of checked) if (!c.error) await vn.onEvent(bot, c.ev).catch((e) => store.log('visit-api', `${c.ev.key}: failed — ` + String((e && e.message) || e).slice(0, 120)));
+    })();
+  });
+
   // WHAT A CUSTOMER USUALLY BUYS, FROM THE DEALER PORTAL (founder, 14 Dec: "create a post api for dealer portal where
   // they give information what usually customer bought from us and using that data bot nudge to customer"). The same
   // key as the order status. Each customer's list replaces the last one sent for them; the repeat pitch

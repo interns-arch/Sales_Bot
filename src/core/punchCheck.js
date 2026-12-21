@@ -19,11 +19,13 @@ Decide one of:
 - "yes": a clear go-ahead to punch exactly this order now (e.g. "haan", "ha ji", "yes", "ok", "theek hai", "kar do", "kardo", "kar dijiye", "bill kar do", "bill kar dijiye", "bill bana do", "punch karo", "done", "sahi hai", a positive emoji reaction to the draft question).
 - "no": they say it is not right / do not punch, without naming a change.
 - "cancel": they want to drop this order entirely.
-- "change": they want something in it different first — a part, a quantity, a price, a discount.
+- "change": they want something in it different first — a part, a quantity, a price, a discount — and do not (yet) say to bill.
+- "change_and_yes": in the same message they name a change (add a part, a quantity for a part, a part just shown to them) AND tell us to bill / punch it ("2pcs bill kar dijiye", "45201M65M01 1pc bill kar do", "ye bhi add karke bill kar do").
 - "question": they ask something that must be answered before they decide.
 - "problem": they point out something wrong or missing (e.g. a discount that is not set up, a wrong rate, a wrong customer) — even without asking for a change outright.
 - "other": anything else, or you are not sure.
 
+Naming one part or a quantity together with "bill kar dijiye" confirms that line; it NEVER means "drop the other lines" unless they say so plainly ("sirf ye", "only this", "baaki hata do", "dusra nahi chahiye"). A bare quantity ("2pcs") is for the part shown to them last, which may not be in the draft yet. If what they name is already in the draft exactly as they say it, with "bill kar dijiye", it is "yes".
 When in any doubt, it is NOT "yes". A message that mentions a problem with the rate, the discount, the customer, the stock or the parts is never "yes", even if it also says "ok". A reply about something unrelated to this order is "other".
 
 Answer with JSON only: {"decision": "...", "why": "<one short line in English: what they mean>"}`;
@@ -54,6 +56,8 @@ function replyText(message) {
 
 const seen = new Map(); // one reading per message: the same message is never read twice
 const keyOf = (message, order) => `${order.id}|${(message && (message.id || message.wamid)) || ''}|${replyText(message)}`;
+// The cart as it stood when the message was read: parts and quantities.
+const cartOf = (order) => (order.lines || []).map((l) => `${String(l.partNo || l.item || '').toUpperCase()}x${Number(l.qty) || 0}`).sort().join(',');
 
 // -> { go: boolean, decision, why }
 async function check({ message, order, customerName, chatId } = {}) {
@@ -65,7 +69,19 @@ async function check({ message, order, customerName, chatId } = {}) {
     return { go: false, decision: 'other', why: 'no reply text to read' };
   }
   const k = keyOf(message, order);
-  if (seen.has(k)) return seen.get(k);
+  if (seen.has(k)) {
+    const was = seen.get(k);
+    // CHANGE, THEN BILL (founder, 21 Dec: "check vinood motor reg group why bot not punch order"; live, Vinod Automobile
+    // Reg, ORD-2778: "2pcs bill kar dijiye" for the part just shown was read as a change, the part was added, and a draft
+    // went out instead of the bill). Their message already said to bill: once the cart has changed since it was read,
+    // the same message punches it.
+    if (was.decision === 'change_and_yes' && was.cart !== cartOf(order)) {
+      const out = { go: true, decision: 'yes', why: 'the change they named is made; they said to bill it' };
+      store.log('punch-check', `${tag}: "${reply.replace(/\s+/g, ' ').slice(0, 80)}" → change made — punch`);
+      return out;
+    }
+    return was;
+  }
   let out;
   if (!ai.modelAvailable() && !ai._stubbed()) {
     out = { go: false, decision: 'unchecked', why: 'the check could not be made' };
@@ -73,7 +89,7 @@ async function check({ message, order, customerName, chatId } = {}) {
     try {
       const r = await ai._model(SYSTEM, `${draftText(order, customerName)}\n\nTheir reply to the draft:\n${reply}`, { feature: 'order punch check', timeoutMs: 15000 });
       const decision = String((r && r.decision) || 'other').toLowerCase().trim();
-      out = { go: decision === 'yes', decision, why: String((r && r.why) || '').slice(0, 200) };
+      out = { go: decision === 'yes', decision, why: String((r && r.why) || '').slice(0, 200), cart: cartOf(order) };
     } catch (e) {
       out = { go: false, decision: 'unchecked', why: 'the check could not be made: ' + String((e && e.message) || e).slice(0, 80) };
     }
@@ -90,6 +106,7 @@ function notGoNote(r, toolName) {
     no: `They said the draft is not right: call ${toolName} with answer "no" and ask what to change.`,
     cancel: `They want to drop the order: call ${toolName} with answer "cancel".`,
     change: 'They want a change first: make it with the cart tools, then send the new draft (call ' + toolName + ' with no answer).',
+    change_and_yes: `They named a change AND said to bill it: make exactly that change with the cart tools (add or set that part's quantity; NEVER remove any other line), then call ${toolName} with answer "yes" again in this same turn — their message is the go-ahead for the changed order. Do not ask "sahi hai?" again.`,
     question: 'They asked something: answer it first, then ask once whether to place the order as it is.',
     problem: 'They pointed out a problem (for example a discount that is not set up, or a wrong rate): take it seriously — check it, fix what you can with your tools or tell them plainly who will — and only then ask once whether to place the order.',
     unchecked: 'The go-ahead could not be confirmed just now: ask them once, plainly, whether to place the order as in the draft (haan / nahi).',

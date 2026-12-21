@@ -62,7 +62,8 @@ function readMode(text) {
 // "30 din", "3 mahine", "1 saal", "6 months", "2 week" -> days; "hamesha" -> null (no end)
 function readDuration(text) {
   const t = String(text || '').toLowerCase().trim();
-  if (/^(hamesha|always|forever|no end|koi limit nahi|unlimited|skip|-)$/.test(t)) return { days: null, label: 'no end date' };
+  // "hamesha ke liye", "always ji" too (15 Dec, real-model run: asked again).
+  if (/^(hamesha|always|forever|no end|koi limit nahi|unlimited|skip|-)(\s+(ke liye|k liye|ke lie|tak|ji|please))*$/.test(t)) return { days: null, label: 'no end date' };
   const n = readNumber(t);
   if (!n) return undefined;
   if (/(saal|sal|year|yr|varsh)/.test(t)) return { days: Math.round(n * 365), label: `${n} ${n === 1 ? 'year' : 'years'}` };

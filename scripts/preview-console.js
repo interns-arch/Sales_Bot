@@ -64,5 +64,15 @@ if (process.env.PREVIEW_GROUPS !== '0') {
 }
 const { SimTransport } = require('../src/wa/transport');
 const t = new SimTransport('customer', 'Customer Bot');
+// Made-up "Sample customer" accounts for the Priority customers search (the portal is blanked above), for layout only.
+if (process.env.PREVIEW_GROUPS !== '0') {
+  const ac = require('../src/core/agentCustomers');
+  const rows = Array.from({ length: 60 }, (_, i) => ({ id: 5000 + i, name: `Sample customer ${i + 1}`, phone: '98' + String(10000000 + i * 7919).slice(-8), city: ['Delhi', 'Jaipur', 'Noida', 'Gurgaon'][i % 4], agent: null }));
+  ac.table = (o = {}) => {
+    const q = String(o.q || '').toLowerCase();
+    const m = rows.filter((r) => !q || (r.name + ' ' + r.id + ' ' + r.phone + ' ' + r.city).toLowerCase().includes(q));
+    return { rows: m.slice(0, 20), matched: m.length };
+  };
+}
 require('../src/console/server').start({ customer: { transport: t } });
 console.log('preview on http://localhost:' + process.env.PORT + '  (key: ' + process.env.DASHBOARD_KEY + ')');

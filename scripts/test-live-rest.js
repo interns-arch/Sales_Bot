@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 'use strict';
+process.env.SWIPE_ON_STAFF_WAITS = 'on'; // the wait for our person (since 15 Dec the bot answers swipes; this checks the wait kept behind the switch)
 // THE REST GOING LIVE (founder, 4 Nov: "build all"): Module 2's misreadings, Step 9's one decision, a wrong
 // "punched" stopped, parts for another car or side, and a bill as a reply to its SO. An in-memory store,
 // made-up numbers and a stubbed fetch. Nothing is sent. No database, WhatsApp, portal or model.

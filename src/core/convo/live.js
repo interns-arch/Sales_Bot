@@ -56,6 +56,12 @@ const defaults = () => {
   return { repo: engine._repository ? engine._repository() : null };
 };
 
+// A SWIPE ONTO OUR PERSON'S MESSAGE IS ANSWERED BY THE BOT (founder, 15 Dec, Kalra Motor: N Kalra's "Available?" and
+// "Bill item 9 8 6 4 1", swiped onto Cartrend's photo and list, waited for Cartrend; asked "should the bot answer
+// swipes on staff messages itself?" — "Bot answers them"). Neither Step 9 nor the quiet hold keeps such a message.
+// SWIPE_ON_STAFF_WAITS=on brings the wait back.
+const botAnswersSwipes = () => String(process.env.SWIPE_ON_STAFF_WAITS || '').toLowerCase() !== 'on';
+
 const isSender = (s, m) => {
   const ten = (v) => String(v || '').replace(/\D/g, '').slice(-10);
   const me = ten(m.from);
@@ -81,6 +87,11 @@ async function holdForPerson(m, { repo = null, now = Date.now() } = {}) {
     if (!list) return false;
     const s = list.find((x) => x.state === 'staff_engaged' && x.last_at && now - x.last_at <= holdMs() && isSender(x, m));
     if (!s) return false;
+    // A swipe (onto anyone's message) is for the bot now — see botAnswersSwipes.
+    if (m.contextId && botAnswersSwipes()) {
+      store.log('convo-live', `${m.chatId}: a swipe while ${s.person || 'our person'} is answering — the bot answers it`);
+      return false;
+    }
     // Swiped on the bot's own message: for the bot.
     if (m.contextId) {
       const q = await within(r.messageById('g:' + group, String(m.contextId)));
@@ -183,6 +194,10 @@ async function holdForDecision(m, { repo = null, now = Date.now() } = {}) {
     if (!q) return false;
     const ourPerson = q.dir === 'out' ? q.sender_kind === 'admin' : q.sender_kind === 'staff' || q.sender_kind === 'admin';
     if (!ourPerson) return false;
+    if (botAnswersSwipes()) {
+      store.log('convo-live', `${m.chatId}: swiped onto ${q.sender_name || 'our person'}'s message — the bot answers it`);
+      return false;
+    }
     // A swipe onto our person's PHOTO from hours ago (core/swipedPhoto; Anil Trading Impex, 5 Dec: photos of 3 Dec)
     // is a new enquiry, not an answer in a talk going on now: the bot reads it with the photo. Held, it would come back
     // as bare words (resumed messages carry no photo).

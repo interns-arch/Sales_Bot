@@ -1,0 +1,31 @@
+'use strict';
+// Auto groups off: the queue is emptied and stays empty; new customers' waiting groups are kept (founder, 18 Dec).
+const path = require('path'), os = require('os'), fs = require('fs');
+const D = path.join(os.tmpdir(), 'ct-goff-' + process.pid);
+fs.mkdirSync(D, { recursive: true });
+process.env.DATA_DIR = D;
+process.env.SHARED_DIR = D;
+for (const k of ['GEMINI_API_KEY', 'DATABASE_URL', 'DEALER_PORTAL_BASE_URL', 'WHAPI_TOKEN']) process.env[k] = '';
+process.env.AUTO_GROUPS = 'off';
+global.fetch = async () => { throw new Error('nothing leaves this test'); };
+const store = require('../src/store');
+const ag = require('../src/core/autoGroup');
+const cg = require('../src/core/customerGroup');
+let pass = 0, fail = 0;
+const check = (x, ok, extra) => { if (ok) { pass++; console.log('  ok   ' + x); } else { fail++; console.log('  FAIL ' + x, extra === undefined ? '' : JSON.stringify(extra).slice(0, 400)); } };
+(async () => {
+  ag.queueView();
+  const st = store.load();
+  st.customerGroups = { 9047: { failed: 'too many requests', failedAt: 1, tries: 1, retry: { firm: 'SS CAR ZONE', answers: {} } }, 8453: { groupId: '1', name: 'Made' } };
+  st.autoGroups.queue = [{ accountId: 9047, name: 'SS CAR ZONE' }, { accountId: 1, name: 'From a bill' }];
+  ag.start({});
+  check('on start the queue is emptied', store.load().autoGroups.queue.length === 0);
+  check('a new customer waiting is kept, a made group too', cg.waitingList().length === 1 && st.customerGroups[8453].groupId === '1');
+  check('opening the queue does not fill it again', ag.queueView().queue.length === 0 && store.load().autoGroups.queue.length === 0);
+  check('a bill or field-sales message makes and queues nothing', (await ag.consider({ accountId: 5, name: 'X', phone: '9811100005' }, 'test')) === 'off' && store.load().autoGroups.queue.length === 0);
+  process.env.AUTO_GROUPS = 'on';
+  st.autoGroups.queue = [{ accountId: 1, name: 'A' }];
+  check('with auto groups on, the queue is left alone', ag.clearQueue() === 0 && st.autoGroups.queue.length === 1);
+  console.log(`\n${pass} passed, ${fail} failed`);
+  process.exit(fail ? 1 : 0);
+})().catch((e) => { console.log('FAIL crashed', e); process.exit(1); });

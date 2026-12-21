@@ -900,6 +900,8 @@ async function create(
       );
     }, config.escalationTimeoutMs);
   }
+  // Money, a return, a complaint from a priority customer: the admins are told (core/priorityCustomers, 17 Dec).
+  if (e.reason === 'NOT_A_PART') require('./priorityCustomers').onHandoff({ chatId, customerPhone, item, customerName });
   return id;
 }
 
@@ -1493,6 +1495,7 @@ async function resolveWithAnswer(e, chosen, source) {
   const phone = e.customerPhone || String(e.chatId || '').replace(/^sim-/, '');
   const order = orders.getOrCreateDraft(e.chatId, phone);
   orders.addLines(order, [line]);
+  require('./inquiries').recordAsked([line], { customer: phone, chatId: e.chatId });
   // Confirm is asked ONCE, at the end, as everywhere else — not "Reply *YES*"
   // under a reprinted cart. That wording was taken out of every other message
   // and had survived only here.

@@ -611,4 +611,4 @@ async function sendWeekly(bot, now = new Date()) {
   return { parts: w.parts.length, enquiries: w.enquiries, sent };
 }
 
-module.exports = { build, pdf, summary, weekly, weeklyPdf, send, sendWeekly, _portalOrdersOf: portalOrdersOf, _sendTo: sendTo };
+module.exports = { build, pdf, summary, weekly, weeklyPdf, send, sendWeekly, _portalOrdersOf: portalOrdersOf, _sendTo: sendTo, _namer: namer };

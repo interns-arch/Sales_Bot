@@ -167,10 +167,13 @@ console.log('\nTHE RULE THAT PRICES A LINE\n');
   ok('below the minimum quantity it does not apply', pick({ partNo: 'X', brand: 'LUMAX', qty: 2 }) === null);
   ok('at the minimum quantity it does', pick({ partNo: 'X', brand: 'LUMAX', qty: 5 }) === 6);
   // 28 Sep, live: rule #2872 said MARUTI, the brand list said MARUTI SUZUKI.
-  ok('a MARUTI rule prices a MARUTI SUZUKI part', pick({ partNo: 'X', brand: 'MARUTI SUZUKI' }) === 1);
-  ok('...and a Maruti-Suzuki one, however it is spelt', pick({ partNo: 'X', brand: 'Maruti-Suzuki' }) === 1);
+  // 29 Oct (founder, "draft matches portal", ORD-1483): the portal treats MARUTI and MARUTI SUZUKI as two brands, so the
+  // bot does too — the 28 Sep "same brand" checks below were turned round.
+  ok('a MARUTI rule does NOT price a MARUTI SUZUKI part (two brands on the portal)', pick({ partNo: 'X', brand: 'MARUTI SUZUKI' }) === null);
+  ok('...a "maruti" spelt in any case is still MARUTI', pick({ partNo: 'X', brand: 'maruti' }) === 1);
   const suzukiRule = [{ ...base, rule_id: 7, rule_type: 'BRAND', brand: 'MARUTI SUZUKI', discount_value: 12, approval_status: 'APPROVED' }];
-  ok('a MARUTI SUZUKI rule prices a MARUTI part', (d.ruleFor(suzukiRule, { dealerId: 8328, partNo: 'X', brand: 'MARUTI', now }) || {}).rule_id === 7);
+  ok('a MARUTI SUZUKI rule does NOT price a MARUTI part', d.ruleFor(suzukiRule, { dealerId: 8328, partNo: 'X', brand: 'MARUTI', now }) === null);
+  ok('...and does price a Maruti-Suzuki one, however it is spelt', (d.ruleFor(suzukiRule, { dealerId: 8328, partNo: 'X', brand: 'Maruti-Suzuki', now }) || {}).rule_id === 7);
   const tataRule = [{ ...base, rule_id: 8, rule_type: 'BRAND', brand: 'TATA', discount_value: 12, approval_status: 'APPROVED' }];
   ok('a TATA rule does not price a TATA AUTOCOMP part (two companies)', d.ruleFor(tataRule, { dealerId: 8328, partNo: 'X', brand: 'TATA AUTOCOMP', now }) === null);
 }
@@ -254,7 +257,7 @@ console.log('\nAT PUNCH, THE DISCOUNT COMES FROM THE ADMIN RULES\n');
     id: 'ORD-T3',
     portalCustomer: { buyerId: 265 },
     lines: [
-      { partNo: '16510M68K10', qty: 2, mrp: 1000, brand: 'MARUTI SUZUKI', source: 'portal', _raw: { part_no: '16510M68K10', dealers: [{ dealer_id: 23, qty: 2 }] } },
+      { partNo: '16510M68K10', qty: 2, mrp: 1000, brand: 'MARUTI', source: 'portal', _raw: { part_no: '16510M68K10', dealers: [{ dealer_id: 23, qty: 2 }] } },
       { partNo: 'BOSCH1', qty: 1, mrp: 400, brand: 'BOSCH', source: 'portal', _raw: { part_no: 'BOSCH1', dealers: [] } },
     ],
   };

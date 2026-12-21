@@ -141,17 +141,30 @@ function discountText(r) {
   );
 }
 
+// An order the bot is waiting on for this loss request (its own approval flow follows it). The order a request was
+// raised for is named in its remarks ("ORD-…") or kept on the order as lossPortal.requestNumber.
+function waitedOn(ref) {
+  return store.orders().some((o) => o && ['lossPortal', 'lossQueued'].includes(o.status) && o.lossPortal && String(o.lossPortal.requestNumber) === String(ref));
+}
+
 // ---- is it the bot's own? ----
 async function botsOwn(ev) {
   const portal = require('../integrations/dealerPortal');
   if (ev.kind === 'loss') {
-    if (/\(WhatsApp bot/i.test(ev.remarks || '')) return true;
     if (store.orders().some((o) => o && o.lossPortal && String(o.lossPortal.requestNumber) === ev.ref)) return true;
-    if (!ev.remarks) {
+    let fromBot = /\(WhatsApp bot/i.test(ev.remarks || '');
+    if (!fromBot && !ev.remarks) {
       const st = await portal.lossApprovalStatus(ev.ref, 'approver').catch(() => null);
-      if (st && st.raw && /\(WhatsApp bot/i.test(String(st.raw.remarks || ''))) return true;
+      fromBot = Boolean(st && st.raw && /\(WhatsApp bot/i.test(String(st.raw.remarks || '')));
     }
-    return false;
+    // RAISED BY THE BOT, BUT NO ORDER OF ITS OWN WAITS ON IT (15 Dec, live: ORD-2633's request was sent again by hand after
+    // the bot had given up on it — the bot "left it to its own approval" and Prateek Sir got no card). Its own approval
+    // flow only follows an order waiting on that request; without one it is a card like any portal request.
+    if (fromBot && !waitedOn(ev.ref)) {
+      store.log('portal-approval', `loss:${ev.ref}: raised by the bot, but no order of its waits on it — a card for Prateek Sir`);
+      return false;
+    }
+    return fromBot;
   }
   const meta = ev.metadata || ((await portal.listDiscountRules().catch(() => [])).find((x) => String(x.rule_id || x.id) === ev.ref) || {}).rule_metadata || null;
   return Boolean(meta && (meta.source || meta.requestId));
@@ -161,11 +174,74 @@ async function botsOwn(ev) {
 function take(bot, ev, { source = 'api' } = {}) {
   const key = ev.kind + ':' + ev.ref;
   const had = seen.get(key);
-  if (had) return { accepted: true, id: had.id || null, already: true };
+  // One once left to the bot's own approval is looked at again while nothing waits on it (15 Dec, ORD-2633).
+  if (had && !(had.id === 'bot' && ev.kind === 'loss' && !waitedOn(ev.ref))) return { accepted: true, id: had.id || null, already: true };
   seen.set(key, { id: null, at: Date.now() });
   store.save();
   setTimeout(() => handle(bot, ev, key, source).catch((e) => store.log('portal-approval', `${key}: failed — ` + String((e && e.message) || e).slice(0, 160))), source === 'api' ? SETTLE_MS : 0).unref?.();
   return { accepted: true };
+}
+
+// EVERY LOSS CARD COMPLETE (founder, 15 Dec: "why loss card has incomplete detail, make sure from now bot always give
+// complete detail"; live LOSS-17 showed "Customer: -" and no parts). What the portal's call left out — the customer,
+// the parts with MRP / sale / cost / margin, who raised it, the total loss — is read from the portal's own copy of the
+// request; a bot order the request names fills the customer and order if still missing.
+async function completeLoss(ev) {
+  const out = { ...ev, lines: ev.lines || [] };
+  const missing = () => !out.customer || !out.lines.length || out.totalLoss == null || (!out.byLogin && !out.byMobile);
+  if (missing()) {
+    const st = await require('../integrations/dealerPortal').lossApprovalStatus(ev.ref, 'approver').catch(() => null);
+    const raw = (st && st.raw) || {};
+    out.customer = out.customer || s(raw.dealer_name || raw.customer_name, 120) || null;
+    out.dealerId = out.dealerId || num(raw.dealer_id);
+    out.byLogin = out.byLogin || s(raw.sales_agent_name || raw.requested_by_name || raw.requested_by_username, 60) || null;
+    out.reason = out.reason || s(raw.reason, 300) || null;
+    out.remarks = out.remarks || s(raw.remarks, 400) || null;
+    if (!out.lines.length && Array.isArray(raw.order_lines)) {
+      out.lines = raw.order_lines.slice(0, 200).map((l) => {
+        const qty = num(l.qty ?? l.quantity);
+        const exTax = num(l.sale_price_ex_tax ?? l.unit_price);
+        const cost = num(l.purchase_price ?? l.last_purchase_price);
+        return {
+          partNo: s(l.part_no, 60),
+          name: s(l.part_name, 80),
+          qty,
+          mrp: num(l.mrp),
+          sale: num(l.invoice_unit_price_incl_gst ?? l.unit_price),
+          gst: num(l.tax_percent),
+          cost,
+          margin: num(l.margin_percent),
+          minPrice: num(l.minimum_allowed_unit_price),
+          loss: cost != null && exTax != null && qty && cost > exTax ? Math.round((cost - exTax) * qty * 100) / 100 : null,
+        };
+      });
+    }
+  }
+  if (out.totalLoss == null && out.lines.some((l) => l.loss != null)) out.totalLoss = Math.round(out.lines.reduce((a, l) => a + (l.loss || 0), 0) * 100) / 100;
+  const order = !out.orderRef || !out.customer ? orderNamed(out) : null;
+  if (order) {
+    out.orderRef = out.orderRef || order.id;
+    out.customer = out.customer || (order.portalCustomer && order.portalCustomer.name) || null;
+  }
+  return out;
+}
+
+// THE ORDER IT NAMES FOLLOWS IT AGAIN (founder, 15 Dec: "why bot not update this customer order status as approved";
+// live ORD-2633 stayed "lossFailed" after its request REQ-20261215-A25AB2 was sent again and approved, and order 5457
+// placed). A bot order that had given up on its loss request (lossFailed) is put back on the bot's own loss flow with
+// this request: once decided, that flow finds the order the portal made, marks it placed with its SO, and tells the
+// agent and the approvers as for any loss order.
+function adopt(bot, ev) {
+  const order = orderNamed(ev);
+  if (!order || order.status !== 'lossFailed') return null;
+  const lines = ((order.lossDetail || order.loss || {}).lines || []).map((l) => l.partNo || l.part_no).filter(Boolean);
+  order.status = 'lossPortal';
+  order.approvalKind = 'loss';
+  order.lossPortal = { requestNumber: ev.ref, at: Date.now(), lines, as: 'sales', withPayload: true, adopted: true };
+  store.save();
+  store.log('portal-approval', `loss:${ev.ref}: ${order.id} follows it again (was lossFailed)`);
+  try { require('./lossPortal').start(bot); } catch (_) {}
+  return order;
 }
 
 async function handle(bot, ev, key, source) {
@@ -175,6 +251,8 @@ async function handle(bot, ev, key, source) {
     store.log('portal-approval', `${key}: raised by the bot itself — left to its own approval`);
     return null;
   }
+  if (ev.kind === 'loss') ev = await completeLoss(ev);
+  if (ev.kind === 'loss') adopt(bot, ev);
   const id = nextId(ev.kind === 'loss' ? 'LOSS' : 'DISC');
   const r = { id, ...ev, status: 'queued', queued: true, source, at: Date.now() };
   items.set(id, r);
@@ -417,8 +495,41 @@ async function finish(bot, r, id, yes, why, name, from, res) {
 }
 
 // The one who raised it on the portal, told on WhatsApp — when the portal gave their mobile.
+// The bot order a loss request names ("Loss billing on ORD-2633 (WhatsApp bot)", or its order reference), or null.
+function orderNamed(r) {
+  const m = [r.orderRef, r.remarks, r.reason].map((x) => String(x || '').match(/\bORD-\d+\b/i)).find(Boolean);
+  if (!m) return null;
+  return store.orders().find((o) => o && String(o.id).toUpperCase() === m[0].toUpperCase()) || null;
+}
+// Who punched it: the staff chat it was made in, else the agent named on it. -> 10 digits or null.
+function agentOf(order) {
+  const chat = ten(String(order.chatId || '').split('@')[0]);
+  const sales = require('./salesOrder');
+  if (chat && sales.isSalesPerson && sales.isSalesPerson('91' + chat)) return chat;
+  return ten(order.punchedBy) || null;
+}
+
 async function tellRaiser(bot, r, yes, why, name, deciderPhone) {
   if (r.botRequest) return; // the bot's own discount: core/discountWatch tells the agent and the customer
+  // NO NUMBER FROM THE PORTAL, BUT A BOT ORDER NAMED (15 Dec, live: ORD-2633's LOSS-17 was approved and order 5457
+  // placed; Nirmal, who punched it, heard nothing — the request went in on the shared sales login, with no mobile).
+  // The agent of the order it names is told.
+  const order = !r.byMobile && r.kind === 'loss' ? orderNamed(r) : null;
+  if (order && order.lossPortal && String(order.lossPortal.requestNumber) === String(r.ref)) return; // its loss flow tells the agent
+  const agent = order ? agentOf(order) : null;
+  if (order && agent && ten(deciderPhone) !== agent) {
+    const text = yes
+      ? `✅ *${order.id}* (${r.customer || (order.portalCustomer && order.portalCustomer.name) || 'customer'}): loss billing ${name} ne approve kar diya — Dealer Portal pe order ban raha hai.`
+      : `❌ *${order.id}* (${r.customer || (order.portalCustomer && order.portalCustomer.name) || 'customer'}): loss billing ${name} ne reject kar diya${why ? ': "' + why + '"' : ''}. Order place nahi hoga.`;
+    try {
+      await require('./escalation').ensureWindow(bot.transport, '91' + agent, 'Loss billing — update follows').catch(() => {});
+      await bot.transport.sendText('91' + agent, text);
+      store.log('portal-approval', `${r.id}: ${order.id}'s agent +91${agent} told`);
+    } catch (e) {
+      store.log('portal-approval', `${r.id}: could not tell ${order.id}'s agent: ${String((e && e.message) || e).slice(0, 80)}`);
+    }
+    return;
+  }
   if (!r.byMobile || ten(deciderPhone) === r.byMobile) return;
   const to = '91' + r.byMobile;
   const what = r.kind === 'loss' ? `loss billing request ${r.ref}` : `discount request ${r.ref} (${pct(r.value)})`;

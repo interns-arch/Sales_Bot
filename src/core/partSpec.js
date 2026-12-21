@@ -39,16 +39,20 @@ async function defaultModel(system, user) {
 
 const SYSTEM = [
   'You read ONE auto-parts item a dealer or our sales agent wrote (Hinglish, shorthand, typos) and return it as JSON fields.',
-  'Return ONLY JSON: {"item": string, "brand": string|null, "grade": string[], "variant": string[], "size": string|null, "qty": number|null, "unit": string|null, "mrp": number|null, "car": string|null, "query": string}.',
+  'Return ONLY JSON: {"item": string, "brand": string|null, "grade": string[], "variant": string[], "size": string|null, "qty": number|null, "unit": string|null, "mrp": number|null, "car": string|null, "model": string|null, "query": string}.',
   '- item: the product in plain English ("engine oil", "wiper blade", "horn", "brake pad").',
-  '- brand: only a brand they WROTE ("Cartrend" / "CT" -> "Cartrends", "Castrol", "Motul", "Idemitsu", "Bosch"). A car maker is NOT a brand of the part unless they say genuine/OEM. Never guess one.',
+  '- brand: only a brand they WROTE ("Cartrend" / "CT" -> "Cartrends", "Castrol", "Motul", "Idemitsu", "Bosch"). A car maker is NOT a brand of the part unless they say genuine/OEM. A product line names its maker: Perfomax / Ecomile -> Motul, Magnatec / GTX / Edge -> Castrol, Ecstar -> Servo, Synthglide -> Veedol, Helix -> Shell. Never guess one otherwise.',
   '- grade: codes that pick one product of the item: viscosity ("5w30", "10w40", "0w20"), bulb codes ("H4", "H7"), battery size ("DIN74"). Lowercase, no spaces.',
-  '- variant: other words that pick the product ("semi synthetic", "fully synthetic", "diesel", "petrol", "front", "rear", "LH", "RH"). Only ones they wrote.',
+  '- variant: other words they wrote that pick the product: a product line ("perfomax", "ecomile", "magnatec", "ecstar", "gtx", "suv") or a kind ("semi synthetic", "fully synthetic", "diesel", "front", "rear", "LH", "RH"). Their spelling, lowercase. Only ones they wrote.',
   '- size: the pack or physical size they wrote, normalised: "3.5 ltr" -> "3500 ml", "1 L" -> "1000 ml", "50 ltr drum" -> "50000 ml", "16 number" / "16 inch" (wipers) -> "16 inch". null if none.',
   '- qty and unit: how many and of what ("1 Cs" -> 1, "case"; "2 drum" -> 2, "drum"; "5 pcs" -> 5, "pc"; "1 box" / "1 peti" -> 1, "box"). A size is not a quantity.',
-  '- mrp: only an MRP or price they wrote ("mrp 2810 wala" -> 2810, "@13000" -> 13000). Else null.',
+  '- mrp: only a figure they call MRP ("mrp 2810 wala" -> 2810, "2810 MRP" -> 2810). A rate they want ("@13000", "rate 900") is NOT an MRP: null.',
   '- car: the car model if they named one, else null.',
-  '- query: 2-5 words to search a parts catalogue whose names read like "Car Engine Oil | Cartrends | 5w30 Semi Synthetic | 3500ml": the item and the grade, plus the brand ("engine oil 5w30 cartrends"). No quantity, no price.',
+  // MODEL CODES ARE CARS, NOT SIZES (live 16 Dec, Bohara Motors: "74L BONAT AVAILABLE HAI KYA" was read as a 74-litre
+  // pack and WagonR (67L) hinges were offered; 74L is the Swift 2nd Gen code, the bonnet 57300M74L00).
+  '- model: a Maruti model code they wrote, as "M" + the code: "74L" -> "M74L", "67L" -> "M67L", "72R" -> "M72R", "M68K" -> "M68K" (digits then a letter, or M + that). It is the CAR, never a size or a quantity; also name the car in car (74L = Swift 2nd Gen / Dzire 2nd Gen / Ertiga 1st Gen; 67L = WagonR 2nd Gen / A-Star / Zen Estilo; 69R = WagonR 3rd Gen / Celerio 2nd Gen; 72R = Ciaz / Ertiga 2nd Gen / XL6; 68K = A-Star / Celerio / Ritz / WagonR K-series). null if none.',
+  '- size is for packs and liquids (oil, coolant, grease, spray, paint) and wipers only: a body or mechanical part (bonnet, hinge, bumper, door, pad, arm, mounting) has no size.',
+  '- query: 2-5 words to search a parts catalogue whose names read like "Car Engine Oil | Cartrends | 5w30 Semi Synthetic | 3500ml" or "Bonnet | Swift / Dzire": the item and the grade, plus the brand ("engine oil 5w30 cartrends"), plus the first car name for a model code ("bonnet swift"). No quantity, no price, no model code.',
   'Never invent anything they did not write. Words you do not understand stay out.',
 ].join('\n');
 
@@ -81,9 +85,16 @@ function clean(j) {
     qty: num(j.qty),
     unit: str(j.unit, 20),
     mrp: num(j.mrp),
-    car: str(j.car, 40),
+    car: str(j.car, 80),
+    model: (() => { const m = compact(j.model).toUpperCase().match(/^M?(\d{2,3}[A-Z])$/); return m ? 'M' + m[1] : null; })(),
     query: str(j.query, 80),
   };
+  // A size that is only the model code over again ("74L" -> "74000 ml" beside model M74L) is dropped.
+  if (spec.model && spec.size) {
+    const v = sizeOf(spec.size);
+    const code = spec.model.slice(1).match(/^(\d+)L$/);
+    if (v && v.kind === 'ml' && code && v.value === Number(code[1]) * 1000) spec.size = null;
+  }
   return spec.item || spec.query ? spec : null;
 }
 
@@ -112,7 +123,7 @@ function describe(spec) {
 }
 
 // Anything to hold a part to?
-const checkable = (spec) => Boolean(spec && (spec.brand || (spec.grade || []).length || sizeOf(spec.size || '') || spec.mrp));
+const checkable = (spec) => Boolean(spec && (spec.brand || (spec.grade || []).length || sizeOf(spec.size || '') || spec.mrp || spec.model));
 
 // A size in a text, as { kind, value }: volume in ml, or inches. null when none.
 function sizeOf(text) {
@@ -127,13 +138,16 @@ function sizeOf(text) {
   return null;
 }
 
+function ours(w) {
+  const c = compact(w);
+  return c === 'ct' || c.startsWith('cartren') || c.startsWith('cartend');
+}
 // The same brand, written as dealers write it: "Cartrend" / "Cartrends" / "CT", "Idemitsu" / "IDEMITSU".
 function sameBrand(asked, text) {
   const a = compact(asked);
   if (!a) return true;
   const words = String(text || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  const our = (w) => w === 'ct' || w.startsWith('cartren') || w.startsWith('cartend');
-  if (our(a)) return words.some(our);
+  if (ours(a)) return words.some(ours);
   return words.some((w) => w === a || (w.length >= 4 && a.length >= 4 && w.slice(0, 4) === a.slice(0, 4) && Math.abs(w.length - a.length) <= 2));
 }
 
@@ -145,13 +159,29 @@ function check(spec, part) {
   const all = [part.brand, name, part.partNo].filter(Boolean).join(' ');
   if (spec.brand) {
     // Its brand known (catalogue, withBrands): that decides. Not known: the brand in its name, else nothing is decided.
-    if (part.brand ? !sameBrand(spec.brand, part.brand) && !sameBrand(spec.brand, name) : false) wrong.push({ what: 'brand', asked: spec.brand, found: part.brand });
+    // Brand not known: the name or part number has to show the brand asked (live dry run, 15 Dec: a Motul 50 L drum
+    // with no catalogue brand passed for a Cartrends ask).
+    const fits = part.brand ? sameBrand(spec.brand, part.brand) || sameBrand(spec.brand, name) : sameBrand(spec.brand, all) || (ours(spec.brand) && /^CT/i.test(String(part.partNo || '')));
+    if (!fits) wrong.push({ what: 'brand', asked: spec.brand, found: part.brand || 'not shown' });
   }
   for (const g of spec.grade || []) if (!compact(all).includes(g)) wrong.push({ what: 'grade', asked: g, found: name.slice(0, 60) });
+  // Product line / kind: every word of it in the name, as dealers spell ("perfomax" / "performax", "ecstar" / "ec star").
+  const nameWords = String(all).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const near = (n, w) => n === w || (n.length >= 4 && w.length >= 4 && n.slice(0, 4) === w.slice(0, 4) && Math.abs(n.length - w.length) <= 2);
+  for (const v of spec.variant || []) {
+    const vw = String(v).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    if (!(compact(all).includes(compact(v)) || vw.every((w) => nameWords.some((n) => near(n, w))))) wrong.push({ what: 'variant', asked: v, found: name.slice(0, 60) });
+  }
+  // The Maruti model code: a Maruti-style part number (5 digits + M + code) must carry it (M74L asked, M67L found = wrong car).
+  if (spec.model) {
+    const pn = compact(part.partNo).toUpperCase().match(/^\d{5}(M\d{2,3}[A-Z])/);
+    if (pn && pn[1] !== spec.model) wrong.push({ what: 'car', asked: spec.model, found: pn[1] });
+  }
   const a = sizeOf(spec.size);
   const b = sizeOf(name) || sizeOf(part.partNo);
   if (a && b && a.kind === b.kind && a.value !== b.value) wrong.push({ what: 'size', asked: spec.size, found: `${b.value} ${b.kind}` });
-  const mrp = Number(part.mrp || part.price || 0);
+  // The real MRP only (the search's price is the dealer price before tax — ₹1,525 for an MRP ₹2,720 oil).
+  const mrp = Number(part.mrp || 0);
   if (spec.mrp && mrp && Math.abs(mrp - spec.mrp) / spec.mrp > 0.02) wrong.push({ what: 'mrp', asked: spec.mrp, found: mrp });
   return { ok: !wrong.length, wrong };
 }
@@ -165,6 +195,17 @@ async function withBrands(rows) {
   return rows.map((r) => (r.brand ? r : { ...r, brand: get(r.partNo) }));
 }
 
+// Their MRP from the portal (core/rates), only when the ask names an MRP.
+async function withMrp(spec, rows) {
+  if (!spec || !spec.mrp || !rows.length) return rows;
+  const rates = require('./rates');
+  const got = await rates.prices(rows.map((r) => r.partNo).slice(0, 30)).catch(() => new Map());
+  return rows.map((r) => {
+    const p = got && got.get(rates.norm(r.partNo));
+    return p && p.mrp ? { ...r, mrp: Number(p.mrp) } : r;
+  });
+}
+
 // The portal searched with the ask's own words, then held to it.
 async function search(spec, limit = 15) {
   if (!spec) return [];
@@ -176,7 +217,7 @@ async function search(spec, limit = 15) {
     for (const r of rows) if (r && r.partNo && !seen.has(r.partNo)) seen.set(r.partNo, r);
     if (seen.size >= limit) break;
   }
-  const rows = await withBrands([...seen.values()]);
+  const rows = await withMrp(spec, await withBrands([...seen.values()]));
   const good = rows.filter((r) => check(spec, r).ok);
   // In stock first.
   return good.sort((x, y) => (Number(y.available) > 0) - (Number(x.available) > 0));
@@ -185,7 +226,7 @@ async function search(spec, limit = 15) {
 // Answers another search found, held to the ask. Each candidate: { partNo, name, ... }.
 async function keepMatching(spec, candidates) {
   if (!spec || !checkable(spec) || !(candidates || []).length) return { kept: candidates || [], dropped: [] };
-  const rows = await withBrands(candidates);
+  const rows = await withMrp(spec, await withBrands(candidates));
   const kept = [];
   const dropped = [];
   for (const r of rows) {
@@ -206,7 +247,7 @@ async function verifyPart(text, partNo, name = null) {
     const rows = ((await require('../integrations/dealerPortal').searchByName(partNo, 5).catch(() => null)) || {}).top || [];
     row = rows.find((r) => k(r.partNo) === k(partNo)) || row;
   }
-  const [withB] = await withBrands([row]);
+  const [withB] = await withMrp(spec, await withBrands([row]));
   const c = check(spec, withB);
   return c.ok ? null : { spec, wrong: c.wrong, part: withB };
 }

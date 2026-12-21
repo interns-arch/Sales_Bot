@@ -107,33 +107,55 @@ function fromRows(rows) {
   let mapped = 0;
   for (const r of rows || []) {
     if (!r || !r.id) continue;
-    let g = parseGroup(r.group_name);
-    // The customer list has no Agent column: the portal's agent mapping has it (core/agentCustomers; 7 Nov,
-    // Jaipur group: Shiv govind motor, 8172, is Nirmal's there with no group, and his payment found nobody).
-    const byLogin = loginAgent(r.achead2name || r.Agent || loginOfAccount(r.id));
-    if (byLogin) g = { ...byLogin, group: g.group, fromLogin: true };
-    // An agent set on the dashboard while the portal has none (core/agentAssign).
-    if (!g.agent) {
-      const pick = require('./agentAssign').chosen(r.id);
-      if (pick) g = { agent: pick.name, agentPhone: pick.phone, group: g.group, fromDashboard: true };
-    }
-    if (g.agent) mapped++;
-    // Where it is, for the best-agent suggestion (core/agentAssign).
-    const pin = (String(r.address || '').match(/\b([1-9]\d{5})\b/) || [])[1] || null;
-    const e = { id: r.id, name: r.name || null, phone: r.mobile || r.phone || null, odoo: r.odoo_partner_id || null, ...g, pin, city: r.city || null, state: r.state_name || null, addr: r.address || null, gst: r.gst_no || null };
+    const e = entryOf(r);
+    if (e.agent) mapped++;
     byAccount[r.id] = e;
     if (r.odoo_partner_id) byPartner[r.odoo_partner_id] = e;
   }
   loaded = { at: Date.now(), customers: Object.keys(byAccount).length, mapped, byPartner, byAccount };
+  save(loaded);
+  store.log('agents', `agent map: ${loaded.customers} customers, ${mapped} mapped to an agent`);
+  return loaded;
+}
+
+// One customer-list row -> its entry in the map.
+function entryOf(r) {
+  let g = parseGroup(r.group_name);
+  // The customer list has no Agent column: the portal's agent mapping has it (core/agentCustomers; 7 Nov,
+  // Jaipur group: Shiv govind motor, 8172, is Nirmal's there with no group, and his payment found nobody).
+  const byLogin = loginAgent(r.achead2name || r.Agent || loginOfAccount(r.id));
+  if (byLogin) g = { ...byLogin, group: g.group, fromLogin: true };
+  // An agent set on the dashboard while the portal has none (core/agentAssign).
+  if (!g.agent) {
+    const pick = require('./agentAssign').chosen(r.id);
+    if (pick) g = { agent: pick.name, agentPhone: pick.phone, group: g.group, fromDashboard: true };
+  }
+  // Where it is, for the best-agent suggestion (core/agentAssign).
+  const pin = (String(r.address || '').match(/\b([1-9]\d{5})\b/) || [])[1] || null;
+  return { id: r.id, name: r.name || null, phone: r.mobile || r.phone || null, odoo: r.odoo_partner_id || null, ...g, pin, city: r.city || null, state: r.state_name || null, addr: r.address || null, gst: r.gst_no || null };
+}
+
+function save(m) {
   try {
     fs.mkdirSync(path.dirname(file()), { recursive: true });
-    fs.writeFileSync(file() + '.tmp', JSON.stringify(loaded));
+    fs.writeFileSync(file() + '.tmp', JSON.stringify(m));
     fs.renameSync(file() + '.tmp', file());
   } catch (e) {
     store.log('agents', 'agent map not saved: ' + String((e && e.message) || e).slice(0, 100));
   }
-  store.log('agents', `agent map: ${loaded.customers} customers, ${mapped} mapped to an agent`);
-  return loaded;
+}
+
+// A CUSTOMER JUST MADE ON THE PORTAL (core/portalNewCustomer, founder, 17 Dec): in the map now, not at its next read,
+// so the name / GST search and the dashboard know them. An account already on it keeps what the portal's list gave.
+function addAccount(r) {
+  const m = load();
+  if (!m || !m.byAccount || !r || !r.id || m.byAccount[r.id]) return false;
+  const e = entryOf(r);
+  // A new map object: the name search (core/customerMatch) and the agent numbers are rebuilt from it.
+  const { maxId, ...rest } = m;
+  loaded = { ...rest, byAccount: { ...m.byAccount, [r.id]: e }, customers: (m.customers || Object.keys(m.byAccount).length) + 1, mapped: (m.mapped || 0) + (e.agent ? 1 : 0) };
+  save(loaded);
+  return true;
 }
 
 const loginOfAccount = (id) => {
@@ -237,4 +259,4 @@ function isAgentNumber(phone) {
   return agentNumbers.set.has(t);
 }
 
-module.exports = { ourOwn, isAgentNumber, parseGroup, loginAgent, fromRows, ensure, load, forPartner, forAccount, listed, note, _reset: () => { loaded = null; } };
+module.exports = { ourOwn, isAgentNumber, parseGroup, loginAgent, fromRows, addAccount, ensure, load, forPartner, forAccount, listed, note, _reset: () => { loaded = null; } };

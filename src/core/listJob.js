@@ -450,18 +450,46 @@ async function portalAnswered(bot, job) {
 // ---------------------------------------------------------------- the run
 const running = new Set(); // chats with a run in progress
 
+// THE CART WAS CANCELLED WHILE ITS LIST WAS STILL BEING CHECKED (founder, 18 Dec; core/cartClear): the check stops,
+// nothing more of it goes in a cart or to the chat, and an answer that comes later for one of its parts starts no cart.
+const cancelled = require('./chatState').slot('listCancelled', { maxAgeMs: 7 * 24 * 60 * 60 * 1000 }); // chatId -> { at }
+function drop(chatId, buyerId) {
+  const job = jobs.get(chatId);
+  if (!job) return false;
+  const whose = job.customer && Number(job.customer.buyerId);
+  if (Number(buyerId) && whose && whose !== Number(buyerId)) return false;
+  job.dropped = true;
+  jobs.delete(chatId);
+  cancelled.set(chatId, { at: Date.now() });
+  store.log('list', `${chatId}: list stopped — the cart was cancelled`);
+  return true;
+}
+class Dropped extends Error {}
+// A part that went in the cart in the moment of the cancel comes out again.
+function checkOpen(job, items = []) {
+  if (!job.dropped) return;
+  const order = items.length ? orders.findDraft(job.chatId) : null;
+  for (const i of items) if (order) orders.removeItem(order, i.partNumber);
+  throw new Dropped('cancelled');
+}
+
 async function run(bot, job) {
   running.add(job.chatId);
   try {
     await require('./patience').run(() => steps(bot, job));
+  } catch (e) {
+    if (!(e instanceof Dropped)) throw e;
   } finally {
     running.delete(job.chatId);
   }
 }
 
 async function steps(bot, job) {
-  const save = () => jobs.set(job.chatId, job);
-  const cfg = { configurable: { bot, chatId: job.chatId, phone: job.phone, customer: job.customer } };
+  const save = () => {
+    checkOpen(job);
+    jobs.set(job.chatId, job);
+  };
+  const cfg = { configurable: { bot, chatId: job.chatId, phone: job.phone, customer: job.customer, notAsked: true } };
   const numbers = job.list.filter((x) => looksLikeNumber(x.text));
   const words = job.list.filter((x) => !looksLikeNumber(x.text));
 
@@ -470,6 +498,7 @@ async function steps(bot, job) {
     for (let i = job.nextBatch || 0; i * 30 < numbers.length; i++) {
       const batch = numbers.slice(i * 30, i * 30 + 30);
       const r = JSON.parse(await cart().addToOrder.invoke({ items: batch.map((x) => ({ partNumber: x.text.toUpperCase().replace(/\s+/g, ''), qty: x.qty })), confirmed: true }, cfg).catch((e) => JSON.stringify({ error: String((e && e.message) || e) })));
+      checkOpen(job, batch.map((x) => ({ partNumber: x.text.toUpperCase().replace(/\s+/g, '') })));
       if (!(r && r.cart)) store.log('list', `${job.chatId}: batch ${i + 1} not added: ` + String((r && r.error) || '').slice(0, 100));
       job.nextBatch = i + 1;
       save();
@@ -505,7 +534,9 @@ async function steps(bot, job) {
         }
       }
     }
+    checkOpen(job);
     if (found.length) await cart().addToOrder.invoke({ items: found.map((f) => ({ partNumber: f.partNumber, qty: f.qty })), confirmed: true }, cfg).catch(() => null);
+    checkOpen(job, found);
     // part numbers the portal did not know: out of the cart, to Prateek Sir —
     // unless the portal has the SAME number with other last two digits
     // (founder, 13 Oct: "in maruti part no. check different last two digit and
@@ -556,7 +587,9 @@ async function steps(bot, job) {
       order.lines = order.lines.filter((l) => l.source !== 'unidentified');
       store.save();
     }
+    checkOpen(job);
     if (learnedNow.length) await cart().addToOrder.invoke({ items: learnedNow, confirmed: true }, cfg).catch(() => null);
+    checkOpen(job, learnedNow);
     job.found = found.map((f) => f.asked);
     job.unsettled = unsettled;
     job.outOfStock = outOfStock;
@@ -582,6 +615,7 @@ async function steps(bot, job) {
   }
 
   if ((job.step === 'list' || job.step === 'final') && !(await portalAnswered(bot, job))) return;
+  checkOpen(job);
 
   // Prateek Sir's parts are in the cart and the portal has answered for them (finish()).
   if (job.step === 'final') {
@@ -767,9 +801,14 @@ function start(bot, { chatId, phone, customer, list, received = null, unreadable
 // customer's list waits on both, the complete list goes once both are in.
 async function finish({ bot, chatId, phone, items, answers, part = null }) {
   const job = jobs.get(chatId) || null;
+  // An answer for a list that was cancelled meanwhile: its parts are not wanted.
+  if (part === 'prateek' && cancelled.get(chatId) && !(job && (items || []).some((it) => Object.prototype.hasOwnProperty.call(job.qty || {}, it)))) {
+    store.log('list', `${chatId}: ${(items || []).length} answer(s) for a cancelled list — nothing added`);
+    return;
+  }
   const customer = (job && job.customer) || require('./salesOrder').activeCustomer(chatId);
   if (!customer || !bot) return;
-  const cfg = { configurable: { bot, chatId, phone, customer } };
+  const cfg = { configurable: { bot, chatId, phone, customer, notAsked: true } };
   const add = [];
   const notAvailable = [];
   for (const it of items || []) {
@@ -906,6 +945,7 @@ async function overdue(bot) {
 }
 
 module.exports = {
+  drop,
   _keepEnquiries: keepEnquiries,
   _keepSettled: keepSettled,
   _sameKind: sameKind, readsAsList, readList, start, finish, resume, overdue, fullList, looksLikeNumber, checking, _portalTick: portalTick, _jobs: jobs, _run: run , _similarByLastDigits: similarByLastDigits, toPrateek, _sendList: sendList, _listPdfData: listPdfData, withStock };

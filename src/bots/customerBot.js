@@ -906,6 +906,12 @@ Order place karun?`);
       require('../core/portalPayments').start(this);
       // A customer group Whapi would not make is tried again by itself (core/customerGroup, 20 Nov).
       require('../core/customerGroup').start(this);
+      // Every dealer customer in their own group: linked, or made, 15 a day (core/autoGroup, 15 Dec).
+      require('../core/autoGroup').start(this);
+      // Priority customers: their orders and hand-offs told to the admins (core/priorityCustomers, 17 Dec).
+      require('../core/priorityCustomers').start(this);
+      // Long memory: finished conversations written down as episodes, and each customer's profile (core/memory, 17 Dec).
+      require('../core/memory').start();
     }
     // A cheque an agent sent: looked for on the portal while accounts enter it.
     this.startChequeSubWatch();
@@ -995,6 +1001,11 @@ Order place karun?`);
     // An Approve / Reject in the collection group (integrations/whapi takes
     // only those from it): decided here, by whoever in it tapped or wrote it.
     if (m.collectionGroup) return require('../core/takeover').asCollection(() => this.collectionDecision(m));
+    // THE SALES INVOICE GROUP: bills only, the bot reads nothing there (core/invoiceGroup.isIt, 21 Dec).
+    if (m && m.chatId && require('../core/invoiceGroup').isIt(m.chatId)) {
+      store.log(this.key, `${m.chatId}: Sales Invoice group — bills only, no reply`);
+      return;
+    }
     // A GROUP A PERSON HAS TAKEN OVER (wa/transport): only its payment work goes
     // on (founder, 2 Nov); anything else stays held for the handover.
     if (m._collectionOnly) {
@@ -1074,7 +1085,12 @@ Order place karun?`);
       }
       const staffPhoto = await this.groupPaymentPhoto(m);
       if (staffPhoto === true) return true;
-      const partPhoto = staffPhoto === 'part';
+      // A STAFF PARTS PHOTO WITH WORDS ON IT is read like any staff message: is it for the bot, or for the customer or a
+      // colleague? (founder, 17 Dec: "check orix group why bot reply on agent alam"; live, Orix 🤝 Cartrends: Alam's parts
+      // page with "Front Skid plate plz verify" — asking the customer to confirm the part — got stock for 10 part numbers.)
+      // Without words, or with no model to read them, it is searched as before (founder, 13 Nov).
+      const photoWords = staffPhoto === 'part' && String(m.body || '').trim() && (require('../core/ai').modelAvailable() || require('../core/ai')._stubbed());
+      const partPhoto = staffPhoto === 'part' && !photoWords;
       // Staff's next line just after the bot answered may be for it (founder, 5 Nov; live, Tata Mahindra
       // group: a photo, then "6 pcs", got no reply). The model reads it below, as in any group.
       const lastSaid = conversation.turns(m.chatId).slice(-1)[0];
@@ -1111,7 +1127,7 @@ Order place karun?`);
           }
         }
         const lastBot = [...conversation.turns(m.chatId)].reverse().find((x) => x.role === 'us');
-        if (!partPhoto && !(await gc.forBot(words, lastBot && lastBot.text, require('../core/groupContext').recentLines(m.chatId, words).join(' | ')))) {
+        if (!partPhoto && !(await gc.forBot(photoWords ? `[sent with a photo of a parts list or parts page] ${words}` : words, lastBot && lastBot.text, require('../core/groupContext').recentLines(m.chatId, words).join(' | ')))) {
           store.log(this.key, `${m.chatId}: staff ${m.from} talking in the group, not to the bot — no reply`);
           conversation.record(m.chatId, 'admin', String(words || ''), m.profileName || m.from);
           return true;
@@ -1635,8 +1651,13 @@ Order place karun?`);
       // assistant reads all of it: part/brand + % or ₹ (+ how long) is the card at once (discount_setup quick); a bare
       // answer goes back to the form as typed. No assistant for this chat, or it gives nothing: the form, as before.
       const st0 = discountSetup.get(m.chatId);
-      const EARLY = ['type', 'target', 'price', 'valueMode', 'saleRate', 'value'];
-      if (!viaAgent && !m._viaTool && !m.buttonId && said && st0 && !st0.bulk && EARLY.includes(st0.step) && process.env.DISCOUNT_REPLY_TO_AGENT !== 'off' && staffAgent.takes(this, m)) {
+      const EARLY = ['confirmCustomer', 'type', 'target', 'price', 'valueMode', 'saleRate', 'value'];
+      // A ONE-WORD REPLY ("2", "13000/-", "53.50%", a part number alone) is the form's own answer: no assistant turn for
+      // it (live 15 Dec 16:59, Rajeev: his "2" to "% ya ₹?" went to the assistant, its reply check hung a minute, and he
+      // got "dobara bhejiye").
+      // At "Isi customer ka discount setup karein?" only a reply with a figure in it (the rule itself): "haan ji" stays here.
+      const oneWord = said.split(/\s+/).filter(Boolean).length <= 1 || (st0 && st0.step === 'confirmCustomer' && !/\d/.test(said));
+      if (!viaAgent && !m._viaTool && !m.buttonId && said && !oneWord && st0 && !st0.bulk && EARLY.includes(st0.step) && process.env.DISCOUNT_REPLY_TO_AGENT !== 'off' && staffAgent.takes(this, m)) {
         store.log(this.key, `${m.chatId}: discount reply at "${st0.step}" to the staff assistant: "${said.slice(0, 60)}"`);
         const done = await this.askStaffAgent(m);
         if (done !== null) return done;
@@ -2102,6 +2123,12 @@ Order place karun?`);
         return this.keepOnly(m, text, reply, t, open);
       }
       if (open && open.lines.length && text.length <= 80 && ONLY_WORD.test(text) && ONLY_AVAILABLE.test(text)) {
+        return this.keepAvailable(m, text, reply, t, open);
+      }
+      // RIGHT AFTER A SHEET, "WHAT IS AVAILABLE?" KEEPS ONLY WHAT IS IN STOCK (founder, 17 Dec: "when he say give only
+      // avilable part the bot should give only avilable part"; live, Prateek Sir: "Tell me what is available" under the
+      // 129-item availability file got "Kis part ke liye check karun sir?"). The model reads the ask (core/sheetJobs).
+      if (open && open.lines.length && text.length <= 160 && require('../core/sheetJobs').last(m.chatId) && (await require('../core/sheetJobs').asksAvailable(text))) {
         return this.keepAvailable(m, text, reply, t, open);
       }
     }
@@ -2878,6 +2905,13 @@ Order place karun?`);
             ),
           );
         }
+        // Two different parts under that name: none is taken out, they say which (founder, 18 Dec: "remove only that part").
+        const fits = orders.linesFor(order, parsed.item);
+        if (orders.severalParts(fits)) {
+          return reply(t('Which one should come out?', 'Inme se kaunsa hatana hai?') + '\n' + fits.map((l) => '• ' + (l.partNo || l.item)).join('\n'));
+        }
+        const buyer = (order.portalCustomer && order.portalCustomer.buyerId) || null;
+        require('../core/enquirySession').remove(m.chatId, buyer, [parsed.item, ...fits.map((l) => l.partNo || l.item)]);
         if (orders.removeItem(order, parsed.item)) {
           // No count and no inline "confirm?" — that ask comes once, at the
           // end, from askToConfirmLater. An empty order is different: that IS
@@ -3357,6 +3391,12 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         // twice, after ORD-1040 was already gone, got silence). A customer
         // picked for an order with nothing in it yet is what they mean.
         if (!order) {
+          // Only parts asked about, no cart yet: those are what they cancel (core/cartClear).
+          const whose = salesOrder.activeCustomer(m.chatId) || (await customers.resolve(m.from).catch(() => null));
+          if (require('../core/cartClear').clear(m.chatId, whose && whose.buyerId).cleared) {
+            require('../core/offeredParts').forget(m.chatId);
+            return reply(t('Cancelled. Send the parts for a new cart.', 'Cancel kar diya. Naye cart ke parts bhejiye.'));
+          }
           const picked = salesOrder.activeCustomer(m.chatId);
           if (picked) {
             salesOrder.clear(m.chatId);
@@ -3544,7 +3584,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     for (const n of [...edit.drop].sort((a, b) => b - a)) {
       const line = numbered[n - 1];
       if (!line) continue;
-      if (orders.removeItem(order, line.partNo || line.item)) removed.push(`${n}. ${line.item}`);
+      if (orders.removeItem(order, line.partNo || line.item)) {
+        removed.push(`${n}. ${line.item}`);
+        require('../core/enquirySession').remove(m.chatId, (order.portalCustomer && order.portalCustomer.buyerId) || null, [line.partNo || line.item]);
+      }
     }
     for (const [nStr, qty] of Object.entries(edit.setQty)) {
       const line = numbered[Number(nStr) - 1];
@@ -3757,6 +3800,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         if (st.ctx) order.portalCustomer = st.ctx;
         const unit = q.unit === 'box' ? 'box' : 'pcs';
         orders.addLines(order, [{ ...line, requested: q.asked, unit }]);
+        inquiries.recordAsked([line], { customer: m.from, chatId: m.chatId });
         lead = t(`Added ${q.partNo} x${q.qty} ${unit}.`, `${q.partNo} x${q.qty} ${unit} order mein daal diya.`);
       } else {
         lead = t(`Sorry, ${q.partNo} could not be added right now.`, `Sorry, ${q.partNo} abhi add nahi ho paya.`);
@@ -3906,6 +3950,26 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       `Removed ${dropped.length} item(s) not in stock${cut ? `; ${cut} cut to the quantity in stock` : ''}.`,
       `${dropped.length} item jo stock mein nahi hain hata diye${cut ? `; ${cut} ki quantity stock jitni kar di` : ''}.`,
     );
+    // A cart from a sheet comes back as a sheet: the available lines only, as an Excel file (17 Dec).
+    const sj = require('../core/sheetJobs');
+    const fromSheet = sj.last(m.chatId);
+    if (fromSheet && this.transport.sendDocument) {
+      try {
+        const name = String(fromSheet.file || 'order').replace(/ - availability\.xlsx$/i, '').replace(/\.[^.]+$/, '') + ' - available only.xlsx';
+        await this.transport.sendDocument(
+          m.chatId,
+          sheet.buildReplySheet(order),
+          name,
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          t(`Only the available items: ${order.lines.length} of ${n}.\n${note}\nShall I send this for approval?`, `Sirf available items: ${n} mein se ${order.lines.length}.\n${note}\nYe approval ke liye bhej dun?`),
+        );
+        const c = sj.done(m.chatId, { file: name, lines: order.lines });
+        conversation.record(m.chatId, 'us', `📄 [Excel file sent: ${name} — only the ${c.items} available items]`);
+        return true;
+      } catch (e) {
+        store.log(this.key, 'available-only sheet failed, sending text: ' + String((e && e.message) || e).slice(0, 120));
+      }
+    }
     return reply(
       t(
         `Only the available items, then:\n${orders.summary(order)}\n\n${note}\nShall I send this for approval?`,
@@ -5262,8 +5326,37 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     // THE GSTIN ASKED AGAIN, JUST BEFORE THE ACCOUNT IS MADE (founder, 19 Nov; live, RUDRANSH AUTOMOTIVE: the form's
     // check could not be made while the portal was down). Already another account's: nothing is created, the approver
     // is told whose. (Not when this request's own earlier try made it — that approval is carried on.)
+    // OUR VENDOR'S GSTIN (founder, 19 Dec: PARNAMI ENTERPRISES, WA-MXPTO9LG — the GSTIN is our supplier's on the
+    // portal, and five OKs each failed "already on the portal" while the bot found no such customer): said as it is,
+    // and the request is no longer put in front of the approver every day until the portal team makes that vendor a
+    // customer too. An OK after that creates it as usual.
+    const vendorBlocked = async (name) => {
+      const firm = req.answers.name || decision.requestId;
+      const first = !req.vendorBlock;
+      customerCreate.markDone(decision.requestId, { vendorBlock: { name: name || null, at: Date.now() } });
+      store.log(this.key, `${decision.requestId}: GSTIN ${req.answers.gstNo} is our vendor ${name || ''}'s on the portal — not created`);
+      if (first) {
+        await this.tellAccountAgent(req, (tt) =>
+          tt(
+            `${firm} (${decision.requestId}) could not be opened yet: its GST ${req.answers.gstNo} is on the Dealer Portal as our vendor (supplier)${name ? ' *' + name + '*' : ''}. The portal team has to mark that vendor as a customer too; then the account is opened on the same request.`,
+            `${firm} (${decision.requestId}) abhi nahi khula: iska GST ${req.answers.gstNo} Dealer Portal pe hamare vendor (supplier)${name ? ' *' + name + '*' : ''} ke naam se hai. Portal team us vendor ko customer bhi bana de, tab isi request pe account khul jayega.`,
+          ),
+        ).catch(() => {});
+      }
+      return reply(
+        t(
+          `${decision.requestId} was NOT created: GST ${req.answers.gstNo} is on the Dealer Portal as our vendor (supplier)${name ? ' *' + name + '*' : ''}, not as a customer — the portal allows one account per GST. Ask the portal team to mark that vendor as a customer too, then send *OK ${decision.requestId}* again. Until then it will not be sent to you every day.`,
+          `${decision.requestId} nahi bana: GST ${req.answers.gstNo} Dealer Portal pe hamare vendor (supplier)${name ? ' *' + name + '*' : ''} ke naam se hai, customer ke naam se nahi — portal ek GST pe ek hi account banne deta hai. Portal team se us vendor ko customer bhi banwaiye, phir dobara *OK ${decision.requestId}* bhejiye. Tab tak ye roz dobara nahi bhejunga.`,
+        ),
+      );
+    };
+    if (decision.yes && req.answers && req.answers.gstNo && portal.gstIsVendor(req.answers.gstNo)) {
+      const g = await portal.gstTakenNow(req.answers.gstNo).catch(() => ({ dup: null }));
+      if (g && g.dup === true && g.vendor) return vendorBlocked(g.name);
+    }
     if (decision.yes && req.answers && req.answers.gstNo && req.answers.gstVerified !== false && !(req.createTried && req.createTried.length)) {
       const g = await portal.gstTakenNow(req.answers.gstNo).catch(() => ({ dup: null }));
+      if (g && g.dup === true && g.vendor) return vendorBlocked(g.name);
       if (g && g.dup === true) {
         store.log(this.key, `${decision.requestId}: GSTIN ${req.answers.gstNo} is already ${g.name || 'another account'} on the portal — not created`);
         return reply(
@@ -5292,6 +5385,18 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         // and that is taken now was made by that try, its answer lost.
         let made = null;
         for (const u of req.createTried || []) if (await portal.usernameTaken(u).catch(() => false)) made = u;
+        // ...and asked by the customer's NUMBER too: the list of logins can be hours old (18 Dec, WA-MXRI18YG: the first
+        // OK made delta_industries and its answer was lost; the second was told its email was "another account's").
+        const triedBefore = new Set((req.createTried || []).map((u) => String(u).toLowerCase()));
+        const numberTaken = async () => {
+          const d = await portal.findDuplicate({ phone: store.normPhone(req.answers.phone).slice(-10) }).catch(() => null);
+          return d ? d.dup : null;
+        };
+        let onNumber = null;
+        if (!made && triedBefore.size) {
+          onNumber = await numberTaken();
+          if (onNumber === true) made = req.createTried[req.createTried.length - 1];
+        }
         let i = 0;
         while (!made && i < tries.length - 1 && (await portal.usernameTaken(tries[i]))) i++;
         for (;;) {
@@ -5307,11 +5412,27 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
             await portal.createCustomer(account);
             break;
           } catch (err) {
+            // No answer in time: it may have been made all the same. Looked up before anyone is told it failed.
+            if (/abort|timeout/i.test(String((err && err.message) || err)) && (await numberTaken()) === true) {
+              store.log(this.key, `${decision.requestId}: no answer to the create, but ${account.username} is on the portal — carried on`);
+              break;
+            }
             // "Username or email already exists": the EMAIL is looked at first — five usernames tried against a taken
             // email all fail the same way (18 Nov, live, WA-MWLVXYJA, purchase@cartrends.in).
             if (/email[^"]*already exists|or email/i.test(String((err && err.message) || err)) && account.email) {
               const dup = await portal.findDuplicate({ email: account.email }).catch(() => null);
-              if (dup && dup.dup === true) throw new Error(`EMAIL_TAKEN ${account.email}`);
+              if (dup && dup.dup === true) {
+                const login = String(dup.login || '').toLowerCase();
+                // This request's own earlier try holds it: that account is this one.
+                if (login && triedBefore.has(login) && onNumber !== false) {
+                  account.username = dup.login;
+                  store.log(this.key, `${decision.requestId}: ${dup.login} holds the email — made by an earlier try, carried on`);
+                  break;
+                }
+                // The same firm's own account (founder, 18 Dec): no other email is asked, the request is closed.
+                if (login && login === String(baseUsername || '').toLowerCase()) throw Object.assign(new Error(`FIRM_EXISTS ${dup.login}`), { login: dup.login });
+                throw new Error(`EMAIL_TAKEN ${account.email}`);
+              }
             }
             // A FIRM NAME ANOTHER CUSTOMER ALREADY HAS (founder, 20 Nov: "if same firm name come then add _single digit
             // number like in this case_2"; live: WA-MWOV6P57 RAJ MOTORS — "Name already exists", and Prateek Sir was told
@@ -5459,9 +5580,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         if (created) {
           const firm = created.name || req.answers.name;
           require('../core/customerGroup')
-            .create(this, { accountId: created.id, firm, answers: req.answers, branchId: want })
+            .create(this, { accountId: created.id, firm, answers: req.answers, branchId: want, askedBy: req.chatId && String(req.chatId).replace(/\D/g, '').slice(-10) !== String(req.answers.phone || '').replace(/\D/g, '').slice(-10) ? req.chatId : null })
             .then((g) => {
               if (!g || g.skipped) return;
+              if (g.waiting) return this.tellAccountAgent(req, (tt) => tt(`⏳ The WhatsApp group for ${firm} will be made by itself — WhatsApp has stopped new groups for now. I will tell you here when it is ready.`, `⏳ ${firm} ka WhatsApp group khud ban jayega — WhatsApp ne abhi naye group rok diye hain. Bante hi yahan bata dunga.`));
               if (g.failed && !g.groupId) return this.tellAccountAgent(req, (tt) => tt(`⚠️ The WhatsApp group for ${firm} could not be made — please make it by hand.`, `⚠️ ${firm} ka WhatsApp group nahi ban paya — haath se bana dijiye.`));
               const missed = (g.failed || []).length ? ` (${g.failed.length} number(s) could not be sent the link: ${g.failed.map((p) => '+' + p).join(', ')})` : '';
               return this.tellAccountAgent(req, (tt) => tt(`👥 WhatsApp group *${g.name}* made — the invite link went to the customer, their POC and the staff${missed}.\n${g.link || ''}`, `👥 WhatsApp group *${g.name}* ban gaya — invite link customer, POC aur staff ko bhej diya${missed}.\n${g.link || ''}`));
@@ -5508,6 +5630,19 @@ The name "${req.answers.name}" was already another customer's on the portal, so 
           return reply(t(`The Dealer Portal did not create ${req.answers.name || decision.requestId} just now. Your approval is saved — I will try again in a few minutes, and if it still does not go through the admins will be told to check its details.`, `Dealer Portal ne abhi ${req.answers.name || decision.requestId} ka account nahi banaya. Aapka approval save hai — thodi der mein dobara try karunga; phir bhi na bana to admin ko details check karne ke liye bata dunga.`));
         }
         return reply(t(`The Dealer Portal is not answering right now, so ${req.answers.name || decision.requestId} is not created yet. Your approval is saved — it will be created by itself as soon as the portal is back, and you will be told here.`, `Dealer Portal abhi jawab nahi de raha, isliye ${req.answers.name || decision.requestId} abhi nahi bana. Aapka approval save hai — portal chalte hi apne aap ban jayega aur yahin bata dunga.`));
+      }
+      // "GST Number already exists" and the GSTIN is our vendor's: said so (above), not "it is already on the portal".
+      if (/GST Number already exists/i.test(why) && req.answers && req.answers.gstNo) {
+        const g = await portal.gstTakenNow(req.answers.gstNo).catch(() => ({ dup: null }));
+        if (g && g.dup === true && g.vendor) return vendorBlocked(g.name);
+      }
+      // THE FIRM ALREADY HAS AN ACCOUNT with this email (founder, 18 Dec): said so, and the request closed.
+      if (/^FIRM_EXISTS/.test(why)) {
+        const firm = req.answers.name || decision.requestId;
+        customerCreate.unpark(decision.requestId);
+        customers.forget(req.answers.phone);
+        await this.tellAccountAgent(req, (tt) => tt(`${firm} (${decision.requestId}) already has an account on the Dealer Portal with the email ${req.answers.email} (login ${e.login}). No new account was made; order on that one. If +${req.answers.phone} is a new number, it has to be added to that account.`, `${firm} (${decision.requestId}) ka account pehle se Dealer Portal pe hai, isi email ${req.answers.email} se (login ${e.login}). Naya account nahi bana; order usi account pe kijiye. +${req.answers.phone} naya number hai to use usi account mein judwana hoga.`));
+        return reply(t(`${firm} already has an account on the Dealer Portal (login ${e.login}) with the same email, so no new one was made. ${decision.requestId} is closed.`, `${firm} ka account pehle se Dealer Portal pe hai (login ${e.login}, yahi email), isliye naya nahi banaya. ${decision.requestId} band kar diya.`));
       }
       // ANOTHER ACCOUNT'S EMAIL (19 Nov, WA-MWNI9YCK): the one who filled the form is asked for the customer's own;
       // with it the account is made on this OK (customerCreate.onEmailFixed) — nobody edits it on the dashboard.
@@ -6881,10 +7016,18 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     } else {
       const [line] = await availability.resolve([{ item: asked, qty: 1 }]).catch(() => []);
       const found = line && line.source !== 'unidentified' && line.source !== 'unknown' && line.partNo;
-      if (!found || norm(line.partNo) !== norm(asked)) return { quick: false, why: `part number "${asked}" is not found exactly on the portal` };
+      if (!found || norm(line.partNo) !== norm(asked)) {
+        // A PART NAMED, NOT NUMBERED (live 15 Dec, Ronak: "abro engine flush iska sale rate 50 rkhna hai 30 days" — Abro
+        // calls it "Motor Flush"): the portal's closest parts, for them to pick one; quick again with its number.
+        const partOptions = await this.discountPartOptions(asked).catch(() => []);
+        return { quick: false, why: `part number "${asked}" is not found exactly on the portal`, ...(partOptions.length ? { partOptions } : {}) };
+      }
       d.target = line.partNo;
       d.partName = discountSetup.partNameOf(line, d.target) || null;
-      const mrp = await this.mrpOf(d.target, Number(row.id));
+      // MRP: the price call, else the MRP the part search just gave, else the price call once more (live 15 Dec, Ronak,
+      // GOODWILL MOTORS: "CT5W30SS50L … 13000 ka sale rate" refused "no MRP" while the search had MRP ₹27,958 — one
+      // price call failed; the same call worked two minutes later).
+      const mrp = (await this.mrpOf(d.target, Number(row.id))) || (Number(line.mrp) > 0 ? Number(line.mrp) : null) || (await this.mrpOf(d.target, Number(row.id)));
       if (mrp) d.mrp = mrp;
       if (price != null) {
         if (!d.mrp) return { quick: false, why: `the portal has no MRP for ${d.target}, so a price in ₹ cannot be turned into a % — give a % instead` };
@@ -7166,14 +7309,29 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
   // Did the agent himself say this duration? Its number(s), or an "always" word, in his own message. Outside the
   // assistant (no _said) it is his own by definition.
   durationSaid(m, dur) {
-    const own = String((m && m._said) || '').toLowerCase();
     if (!m || !m._said) return true;
+    // Their own words: this message, and what they wrote in this chat in the last 15 minutes (live 15 Dec, Ronak: "…13000
+    // ka sale rate … 30 days ke liye" was refused for the MRP, then his "53.50%" alone — and "30 days" was asked again).
+    const earlier = (() => {
+      try {
+        const since = Date.now() - 15 * 60 * 1000;
+        return conversation
+          .turns(m.chatId)
+          .filter((x) => x && x.role !== 'us' && x.at >= since)
+          .map((x) => x.text)
+          .join('\n');
+      } catch (_) {
+        return '';
+      }
+    })();
+    const own = String(m._said).toLowerCase();
+    const ownAll = (own + '\n' + earlier).toLowerCase();
     const nums = String(dur || '').match(/\d+(?:\.\d+)?/g);
     // A number counts only with a time word after it ("30 din", "3 mahine") — or as his whole reply to the duration
     // question ("30"). The 10 of "maruti 10%" is not 10 days.
     const unit = '\\s*(din|dino|day|days|d|mahin\\w*|month\\w*|mon|mth|saal|sal|year\\w*|yr\\w*|varsh|haft\\w*|week\\w*|wk)\\b';
-    if (nums) return nums.every((n) => new RegExp('^\\s*' + n.replace('.', '\\.') + '\\s*$').test(own) || new RegExp('(^|[^0-9.])' + n.replace('.', '\\.') + unit).test(own));
-    return /(hamesha|always|forever|no end|unlimited|koi limit|lifetime|permanent|skip)/.test(own);
+    if (nums) return nums.every((n) => new RegExp('^\\s*' + n.replace('.', '\\.') + '\\s*$').test(own) || new RegExp('(^|[^0-9.])' + n.replace('.', '\\.') + unit).test(ownAll));
+    return /(hamesha|always|forever|no end|unlimited|koi limit|lifetime|permanent|skip)/.test(ownAll);
   }
 
   // The new rules of a batch still without a duration given, in order (a change keeps its own dates).
@@ -7320,6 +7478,23 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
   }
 
   // The portal's MRP for a part, for the price question.
+  // Parts the portal has for words a staff member used instead of a part number: the whole phrase, then each word, ranked
+  // by how many of their words the part's name and number hold (a brand word counts). -> [{ partNo, name }], at most 6.
+  async discountPartOptions(asked) {
+    const words = String(asked || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+    if (!words.length) return [];
+    const seen = new Map();
+    const add = (r) => {
+      for (const x of (r && r.top) || []) if (x && x.partNo && !seen.has(x.partNo)) seen.set(x.partNo, { partNo: x.partNo, name: String(x.name || '').split('|').map((y) => y.trim()).filter(Boolean).join(' · ').slice(0, 90) });
+    };
+    add(await portal.searchByName(String(asked)).catch(() => null));
+    for (const w of words) add(await portal.searchByName(w).catch(() => null));
+    const score = (o) => words.filter((w) => (o.name + ' ' + o.partNo).toLowerCase().includes(w)).length;
+    const all = [...seen.values()].map((o) => ({ ...o, hits: score(o) })).filter((o) => o.hits > 0);
+    const best = Math.max(0, ...all.map((o) => o.hits));
+    return all.filter((o) => o.hits === best).slice(0, 6).map(({ partNo, name }) => ({ partNo, name }));
+  }
+
   async mrpOf(partNo, accountId) {
     try {
       const got = await rates.prices([partNo], { ctx: accountId ? { buyerId: accountId } : null });
@@ -7466,6 +7641,19 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
             return next('value', t(`${d.target} — how much discount, in %?`, `${d.target} — kitna discount (%)?`));
           }
         }
+      }
+    }
+
+    // HOW LONG, SAID BEFORE IT IS ASKED (15 Dec, real-model run: "15 din" to "Brand wise ya Part wise?" got "Arre 15 din
+    // nahi ji"): kept for the duration question (which is then not asked), and the same question asked again.
+    if (said && !m.buttonId && ['type', 'target', 'valueMode', 'value', 'price', 'saleRate'].includes(st.step)
+      && /^\s*(\d+(\.\d+)?\s*(din|dino|days?|hafte|hafta|weeks?|mahin[ae]|months?|saal|years?)|hamesha|always)(\s+(ke liye|k liye|tak|ji))*\s*$/i.test(said)) {
+      const early = discountSetup.readDuration(said);
+      if (early !== undefined) {
+        d.earlyDuration = early;
+        discountSetup.save(m.chatId, st);
+        store.log(this.key, `${m.chatId}: discount "${said}" at ${st.step} is how long — kept, asked again`);
+        return next(st.step, t(`Noted: ${early.label}.\n`, `Time noted: ${early.label}.\n`) + (st.lastAsked || t('Brand-wise or part-wise?', 'Brand wise ya Part wise?')));
       }
     }
 
@@ -7633,7 +7821,12 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
           yes: `this is the right customer, go on with the discount setup for ${st.row.name}`,
           no: 'wrong customer, or do not set it up',
         });
-        if (ans === 'no') {
+        // THE RULE ITSELF IS NEVER A "NO" (15 Dec, real-model run: "CT5W30SS50L es item ko 13000 main sale krna hia 30 days
+        // ke liye" to "Isi customer ka discount setup karein?" was read as no, and the right customer was asked again).
+        // A reply with a figure and more than a word goes on with this customer.
+        const ruleSaid = /\d/.test(said) && said.split(/\s+/).filter(Boolean).length >= 2 && !/\b(nahi|nhi|no|galat|wrong|mat)\b/i.test(said);
+        if (ans === 'no' && ruleSaid) store.log(this.key, `${m.chatId}: "${said.slice(0, 40)}" read as no at confirmCustomer, but it is a rule — not taken as no`);
+        if (ans === 'no' && !ruleSaid) {
           delete st.row;
           return next(
             'customer',
@@ -7899,31 +8092,75 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
         return next('minQty', sells + t('Minimum quantity? (default 1 — "skip" if none)', 'Minimum quantity? (default 1 — nahi hai to "skip")'));
       }
       case 'minQty': {
+        // A TIME AT A QUANTITY OR AMOUNT STEP (15 Dec, real-model run: "15 din" became "Min qty: 15"): kept as how long,
+        // and the same question asked again — never read as the number asked for.
+        if (/\b(din|dino|days?|hafte|hafta|weeks?|mahin[ae]|months?|saal|years?|hamesha|always)\b/i.test(said)) {
+          const early = discountSetup.readDuration(said);
+          if (early !== undefined) d.earlyDuration = early;
+          store.log(this.key, `${m.chatId}: discount "${said.slice(0, 30)}" at ${st.step} is a time${early !== undefined ? ' — kept as how long' : ''}, asked again`);
+          return next(st.step, (early !== undefined ? t(`Noted: ${early.label}.\n`, `Time noted: ${early.label}.\n`) : '') + (st.lastAsked || t('A number, or "skip".', 'Number mein, ya "skip".')));
+        }
         const v = discountSetup.SKIP.test(said) ? 1 : discountSetup.readNumber(said);
         if (!v || v < 1) return next('minQty', t('Minimum quantity as a number, or "skip" for 1.', 'Minimum quantity number mein, ya 1 ke liye "skip".'));
         d.minQty = Math.round(v);
         return next('maxQty', t('Maximum quantity?', 'Maximum quantity?') + skipHint);
       }
       case 'maxQty': {
+        // A TIME AT A QUANTITY OR AMOUNT STEP (15 Dec, real-model run: "15 din" became "Min qty: 15"): kept as how long,
+        // and the same question asked again — never read as the number asked for.
+        if (/\b(din|dino|days?|hafte|hafta|weeks?|mahin[ae]|months?|saal|years?|hamesha|always)\b/i.test(said)) {
+          const early = discountSetup.readDuration(said);
+          if (early !== undefined) d.earlyDuration = early;
+          store.log(this.key, `${m.chatId}: discount "${said.slice(0, 30)}" at ${st.step} is a time${early !== undefined ? ' — kept as how long' : ''}, asked again`);
+          return next(st.step, (early !== undefined ? t(`Noted: ${early.label}.\n`, `Time noted: ${early.label}.\n`) : '') + (st.lastAsked || t('A number, or "skip".', 'Number mein, ya "skip".')));
+        }
         const v = discountSetup.SKIP.test(said) ? null : discountSetup.readNumber(said);
         if (!discountSetup.SKIP.test(said) && (!v || v < d.minQty)) return next('maxQty', t(`A number of at least ${d.minQty}, or "skip".`, `Kam se kam ${d.minQty}, ya "skip".`));
         d.maxQty = v ? Math.round(v) : null;
         return next('minAmount', t('Minimum order amount (₹)?', 'Minimum order amount (₹)?') + skipHint);
       }
       case 'minAmount': {
+        // A TIME AT A QUANTITY OR AMOUNT STEP (15 Dec, real-model run: "15 din" became "Min qty: 15"): kept as how long,
+        // and the same question asked again — never read as the number asked for.
+        if (/\b(din|dino|days?|hafte|hafta|weeks?|mahin[ae]|months?|saal|years?|hamesha|always)\b/i.test(said)) {
+          const early = discountSetup.readDuration(said);
+          if (early !== undefined) d.earlyDuration = early;
+          store.log(this.key, `${m.chatId}: discount "${said.slice(0, 30)}" at ${st.step} is a time${early !== undefined ? ' — kept as how long' : ''}, asked again`);
+          return next(st.step, (early !== undefined ? t(`Noted: ${early.label}.\n`, `Time noted: ${early.label}.\n`) : '') + (st.lastAsked || t('A number, or "skip".', 'Number mein, ya "skip".')));
+        }
         const v = discountSetup.SKIP.test(said) ? null : discountSetup.readNumber(said);
         if (!discountSetup.SKIP.test(said) && !v) return next('minAmount', t('An amount in ₹, or "skip".', 'Amount ₹ mein, ya "skip".'));
         d.minAmount = v || null;
         return next('maxAmount', t('Maximum order amount (₹)?', 'Maximum order amount (₹)?') + skipHint);
       }
       case 'maxAmount': {
+        // A TIME AT A QUANTITY OR AMOUNT STEP (15 Dec, real-model run: "15 din" became "Min qty: 15"): kept as how long,
+        // and the same question asked again — never read as the number asked for.
+        if (/\b(din|dino|days?|hafte|hafta|weeks?|mahin[ae]|months?|saal|years?|hamesha|always)\b/i.test(said)) {
+          const early = discountSetup.readDuration(said);
+          if (early !== undefined) d.earlyDuration = early;
+          store.log(this.key, `${m.chatId}: discount "${said.slice(0, 30)}" at ${st.step} is a time${early !== undefined ? ' — kept as how long' : ''}, asked again`);
+          return next(st.step, (early !== undefined ? t(`Noted: ${early.label}.\n`, `Time noted: ${early.label}.\n`) : '') + (st.lastAsked || t('A number, or "skip".', 'Number mein, ya "skip".')));
+        }
         const v = discountSetup.SKIP.test(said) ? null : discountSetup.readNumber(said);
         if (!discountSetup.SKIP.test(said) && (!v || (d.minAmount && v < d.minAmount))) return next('maxAmount', t('An amount in ₹ above the minimum, or "skip".', 'Minimum se zyada amount ₹ mein, ya "skip".'));
         d.maxAmount = v || null;
+        // How long already said at an earlier step: taken, no question.
+        if (d.earlyDuration) {
+          const e = d.earlyDuration;
+          delete d.earlyDuration;
+          st.step = 'duration';
+          discountSetup.save(m.chatId, st);
+          return this.answerDiscount({ ...m, _viaTool: false, _desk: false, _said: undefined, buttonId: null }, e.days == null ? 'hamesha' : `${e.days} din`, reply, t);
+        }
         return next('duration', t('For how long? (e.g. 30 days, 3 months, 1 year, or "always")', 'Kitne time ke liye? (jaise 30 din, 3 mahine, 1 saal, ya "hamesha")'));
       }
       case 'duration': {
-        const dur = discountSetup.readDuration(said);
+        // How long is the agent's own word, never the assistant's (15 Dec, real-model run: "hamesha" the agent never
+        // wrote made a rule with no end date). Not in what he wrote: asked again.
+        const notTheirs = (m._viaTool || m._desk) && m._said && !this.durationSaid(m, said);
+        if (notTheirs) store.log(this.key, `${m.chatId}: discount duration "${String(said).slice(0, 30)}" not in the agent's own words — asked again`);
+        const dur = notTheirs ? undefined : discountSetup.readDuration(said);
         if (dur === undefined) return next('duration', t('Like 30 days, 3 months, 1 year — or "always".', 'Jaise 30 din, 3 mahine, 1 saal — ya "hamesha".'));
         d.days = dur.days;
         d.durationLabel = dur.label;
@@ -9042,6 +9279,14 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     }
     const ids = this.openApprovals()
       .filter((id) => /^(WA|DSC|DSB|CLD)-/.test(id) && this.mayDecide(id, p))
+      // Waiting on the portal team to make a vendor a customer (vendorBlocked): not sent every day — the console's
+      // "send again" still sends it.
+      .filter((id) => {
+        if (now || !/^WA-/.test(id)) return true;
+        const f = customerCreate.parked(id);
+        const gst = f && f.answers && f.answers.gstNo;
+        return !(gst && portal.gstIsVendor(gst));
+      })
       .filter((id) => {
         const ms = sentAt(id);
         return now || (ms && day(ms) !== today);
@@ -12535,6 +12780,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
     const said = [];
     if (made.length) {
       const got = await availability.resolve(made.map((p) => ({ item: p.partNo, qty: p.qty, requested: p.partNo })), ctx).catch(() => []);
+      inquiries.recordAsked(got, { customer: m.from, chatId: m.chatId });
       const usable = got.filter((l) => l && l.source !== 'unidentified' && l.source !== 'unknown');
       if (usable.length) {
         if (q.mode === 'draft') {
@@ -13240,6 +13486,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
           `${expiredNote ? expiredNote + '\n' : ''}${heading || ''}\n${order.lines.length} item — ${t('confirm?', 'confirm karun?')}`.trim(),
         );
+        // Remembered, so "what is available?" next is answered from this file (core/sheetJobs, 17 Dec).
+        const sj = require('../core/sheetJobs').done(m.chatId, { file: name, lines: order.lines });
+        conversation.record(m.chatId, 'us', `📄 [Excel file sent: ${name} — ${sj.items} items: ${sj.inStock} in stock, ${sj.partial} partly, ${sj.none} not in stock]`);
         return true;
       } catch (e) {
         // Fall through to the text reply rather than leaving them with nothing.

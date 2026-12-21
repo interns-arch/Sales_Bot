@@ -1,4 +1,6 @@
 'use strict';
+// Parts the discount form offered for a pick, per chat (a numbered pick names one the agent never typed).
+const OFFERED = new Map();
 // THE STAFF ASSISTANT TAKES AN ORDER ITSELF (founder, 9 Oct: "make the agent
 // fully agentic no regex or deterministic code used").
 //
@@ -671,6 +673,8 @@ const partDetails = tool(
       store.log('staff-tools', `${c.chatId}: part_details failed: ` + String((e && e.message) || e).slice(0, 80));
       return JSON.stringify({ error: 'the dealer portal did not answer — say you are checking and try again shortly' });
     }
+    // Looked up is asked (core/inquiries.recordAsked); a search's several matches are not all asked for.
+    if (options !== true) require('../../core/inquiries').recordAsked(lines, { customer: c.phone, chatId: c.chatId });
     // THE SAME PART UNDER ITS OTHER NUMBERS (core/partFamily): all of them, numbered
     // when one thing was asked. Not on their pick from such a list.
     const askedCount = wanted.length;
@@ -788,6 +792,7 @@ const rightNumber = tool(
       return JSON.stringify({ error: 'the dealer portal did not answer — nothing learned yet; try again shortly' });
     }
     if (!line || line.source === 'unidentified' || line.source === 'unknown') return JSON.stringify({ learned: false, why: `the Dealer Portal does not know ${pn} either — ask them to check it` });
+    require('../../core/inquiries').recordAsked([line], { customer: c.phone, chatId: c.chatId });
     let by = null;
     try {
       by = require('../../core/staffDirectory').whoIsSync(c.phone).name || null;
@@ -819,7 +824,7 @@ const useSimilar = tool(
   async ({ asked, partNo, qty }, config) => {
     const c = cfgOf(config);
     if (!c.chatId || !salesOrder.activeCustomer(c.chatId)) return NOT_CHOSEN;
-    const added = JSON.parse(await addToOrder.invoke({ items: [{ partNumber: partNo, qty: Number(qty) || 1 }], confirmed: true }, config));
+    const added = JSON.parse(await addToOrder.invoke({ items: [{ partNumber: partNo, qty: Number(qty) || 1 }], confirmed: true }, { ...config, configurable: { ...(config && config.configurable), notAsked: true } }));
     require('../../core/knowledge').learnAlias(asked, partNo, 'agent');
     require('../../core/parts').rememberPhrase({ phrase: asked, partNo, partName: null, source: 'agent' }).catch(() => {});
     store.log('staff-tools', `${c.chatId}: use_similar ${asked} -> ${partNo} (learned)`);
@@ -1408,7 +1413,7 @@ const newAccount = tool(
 // answerDiscount) asks them one by one; this tool drives it and hands back
 // its words, which go to the agent as they are.
 const discountSetupTool = tool(
-  async ({ action, answer, kind, target, percent, salePrice, duration, rules, which, remove, minQty }, config) => {
+  async ({ action, answer, kind, target, percent, salePrice, duration, rules, which, remove, minQty, customer }, config) => {
     const c = cfgOf(config);
     const bot = c.bot;
     const chatId = chatOf(config);
@@ -1435,7 +1440,9 @@ const discountSetupTool = tool(
     // "*CT5W30SS50L* es item ko 13000 main sale krna hia 30 days ke liye" — the form took the part and asked % or ₹,
     // the rate and so on again): a new rule's form, not yet at its card, answered with the brand/part AND a % or ₹
     // price is taken as one message — the card at once, as "quick".
-    const EARLY = ['type', 'target', 'price', 'valueMode', 'saleRate', 'value'];
+    // 'customer' / 'confirmCustomer' too (15 Dec, real-model run: "CT5W30SS50L es item ko 13000 main sale krna hia 30 days
+    // ke liye" to "Isi customer ka discount setup karein? (haan / nahi)" was asked again): the whole rule there is a yes.
+    const EARLY = ['customer', 'confirmCustomer', 'type', 'target', 'price', 'valueMode', 'saleRate', 'value'];
     const priced = (x) => x && (Number(x.percent) > 0 || Number(x.salePrice) > 0);
     // Only the price (and maybe how long) in the reply, the part or brand already on the form ("13000 rs 30 din" to
     // "% ya ₹?"): that part or brand.
@@ -1449,22 +1456,81 @@ const discountSetupTool = tool(
     }
     // ONE MESSAGE (founder, 11 Dec): "maruti pe 10% set kardo" for the chosen customer -> the confirmation card at once.
     if (action === 'quick') {
-      const row = chosenRow(config);
+      // EVERY % AND ₹ FIGURE IS THEIRS (15 Dec, real-model run: an agent who only typed "CT5W30SS50L" got a card at
+      // ₹13,000 / 53.5% — another agent's figure from earlier). Each must be in what they wrote in the last 15 minutes.
+      {
+        const since = Date.now() - 15 * 60 * 1000;
+        let earlier = '';
+        try {
+          earlier = require('../../core/conversation').turns(chatId).filter((x) => x && x.role !== 'us' && x.at >= since).map((x) => x.text).join('\n');
+        } catch (_) {
+          earlier = '';
+        }
+        const own = String((c.message && c.message.body) || '') + '\n' + earlier;
+        const nums = (own.replace(/(\d),(?=\d{2,3}\b)/g, '$1').match(/\d+(?:\.\d+)?/g) || []).map(Number);
+        const theirs = (v) => v == null || !(Number(v) > 0) || nums.some((n) => Math.abs(n - Number(v)) < 0.005);
+        // The brand / part is theirs too (case 5: an invented "Maruti" for "discount lagana hai goodwill motors").
+        // A part the bot itself offered (a numbered pick from partOptions) counts: both sides of the last 15 minutes.
+        let both = '';
+        try {
+          both = require('../../core/conversation').turns(chatId).filter((x) => x && x.at >= since).map((x) => x.text).join('\n');
+        } catch (_) {
+          both = '';
+        }
+        const off = OFFERED.get(chatId);
+        const offered = off && Date.now() - off.at < 15 * 60 * 1000 ? off.parts.join(' ') : '';
+        const ownFlat = (own + '\n' + both + '\n' + offered + '\n' + JSON.stringify((c.run && c.run.said) || [])).toLowerCase().replace(/[^a-z0-9]+/g, ' ');
+        const targets = rules && rules.length ? rules.map((x) => x.target) : [target];
+        const madeUp = targets.filter((x) => x && !String(x).toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').some((w) => w.length >= 3 && ownFlat.includes(w)));
+        if (madeUp.length) {
+          store.log('staff-tools', `${chatId}: discount_setup quick refused — "${madeUp.join(', ')}" is not in their own words`);
+          return JSON.stringify({ quick: false, why: `"${madeUp.join(', ')}" is not a brand or part they wrote`, next: 'ask them which brand or part and how much — never name one for them' });
+        }
+        const figs = rules && rules.length ? rules.flatMap((x) => [x.percent, x.salePrice]) : [percent, salePrice];
+        const bad = figs.filter((v) => !theirs(v));
+        if (bad.length) {
+          store.log('staff-tools', `${chatId}: discount_setup quick refused — ${bad.join(', ')} is not in their own words`);
+          return JSON.stringify({ quick: false, why: `${bad.join(', ')} is not a figure they wrote`, next: 'ask them how much discount they want (% or ₹ sale price) for that brand/part — never use a figure they did not write' });
+        }
+      }
+      // The customer the open form already showed them ("Isi customer ka discount setup karein?").
+      let row = chosenRow(config) || (open && open.row && open.step === 'confirmCustomer' && !customer ? open.row : null);
+      // THE CUSTOMER IN THE SAME MESSAGE (15 Dec, real-model run: "goodwill motors maruti pe 5% discount 1 mahine ke
+      // liye" went to the desk, which asked for their number): found here, by phone, GST or name; one account -> chosen.
+      if (!row && customer) {
+        const k = String(customer).trim();
+        const digits = k.replace(/\D/g, '');
+        const gst = /^\d{2}[A-Z]{5}\d{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/i.test(k.replace(/\s/g, '')) ? k.replace(/\s/g, '').toUpperCase() : null;
+        const args = gst ? { gst } : digits.length >= 10 && digits.length <= 12 ? { phone: digits.slice(-10) } : { name: k };
+        const fr = JSON.parse(await findCustomer.invoke(args, config));
+        row = chosenRow(config);
+        store.log('staff-tools', `${chatId}: discount_setup quick: customer "${k.slice(0, 40)}" -> ${row ? 'chosen' : (fr.found || 0) + ' found, not chosen'}`);
+        if (!row) return JSON.stringify({ quick: false, customerSearch: fr, next: 'they must pick the customer first: show customerSearch as find_customer says; once chosen (use_customer), call quick again with the SAME rule — do not ask for the rule again' });
+      }
       if (!row) return NOT_CHOSEN;
       if (open) ds.cancel(chatId);
       const r = await bot.quickDiscount(m, row, { kind, target, percent, salePrice, duration, rules }, capture, tt);
+      // The parts offered for a pick are the bot's own words for the next quick (a numbered pick).
+      if (r && Array.isArray(r.partOptions)) OFFERED.set(chatId, { at: Date.now(), parts: r.partOptions.map((p) => String((p && p.partNo) || p || '')) });
       store.log('staff-tools', `${chatId}: discount_setup quick ${rules && rules.length ? rules.length + ' rules' : kind + ' ' + target + ' ' + percent + '%'} -> ${r.quick ? 'card shown' : 'not taken: ' + r.why}`);
       if (!r.quick) {
         return JSON.stringify({
           quick: false,
           why: r.why,
           ...(r.brandOptions ? { brandOptions: r.brandOptions } : {}),
+          ...(r.partOptions ? { partOptions: r.partOptions } : {}),
           next: r.brandOptions
             ? 'ask them which of brandOptions they mean (a numbered list), then call quick again with that exact brand and the same %'
+            : r.partOptions
+            ? 'show them partOptions as a numbered list (part number and name, exactly as given) and ask which one; then call quick again with that exact part number and the same % or ₹ price (and how long, if they said it)'
             : 'tell them why in one plain line; for a part not found exactly, ask for the exact part number — or use action "start" for the full question-by-question setup',
         });
       }
-      return JSON.stringify({ quick: true, inProgress: true, ...(r.notTaken && r.notTaken.length ? { notTaken: r.notTaken } : {}), formSays: said.join('\n\n') || null, note: 'send formSays EXACTLY as it is; their reply to it (how long, then haan / nahi) goes to action "answer"' });
+      // HOW LONG, ASKED THOUGH THEY SAID IT (15 Dec, real-model run: "…on Bosch for Goodwill Motors for 2 weeks" got "Kitne
+      // time ke liye?"): the model looks again at their message — a time in it goes in with "edit" now, not asked.
+      const asksHowLong = (ds.get(chatId) || {}).step === 'duration';
+      if (asksHowLong && !duration) said.length && store.log('staff-tools', `${chatId}: discount_setup quick asks how long — the model is told to check their message`);
+      return JSON.stringify({ quick: true, inProgress: true, ...(asksHowLong && !duration ? { checkFirst: 'The form asks how long. If THEIR message already says it ("2 weeks", "30 din", "1 mahina", "hamesha"), do NOT send formSays: call discount_setup edit with duration exactly as they wrote it, and send what that returns. Only if they did not say it, send formSays.' } : {}), ...(r.notTaken && r.notTaken.length ? { notTaken: r.notTaken } : {}), formSays: said.join('\n\n') || null, note: 'send formSays EXACTLY as it is; their reply to it (how long, then haan / nahi) goes to action "answer"' });
     }
     // CHANGING THE CARD (founder, 11 Dec: "understand the msg do what agent saying with guardrails"): "ford nahi maruti
     // kar do", "8% kar do", "30 din", "2 number hata do", "hyundai 5% bhi add karo". Checked again as when first asked.
@@ -1483,7 +1549,51 @@ const discountSetupTool = tool(
     }
     if (action === 'answer') {
       if (!open) return JSON.stringify({ inProgress: false, note: 'no discount setup is open — start one if they want a discount' });
-      const text = String(answer != null ? answer : m.body || '').trim();
+      // ONE ANSWER PER MESSAGE OF THEIRS (15 Dec, real-model run: one "skip" to "Minimum quantity?" was passed four times
+      // in one turn — max qty, min and max amount skipped for him). Every question is asked (founder, 16 Oct).
+      const turn = c.run || (c.run = { calls: 0, said: [] });
+      // Their message ITSELF is the next answer ("bosch 8%" sent while the account was picked, now at "Brand wise ya
+      // Part wise?" — the form reads brand + % there): it goes to the form once more, as they wrote it.
+      const own00 = String((c.message && c.message.body) || '').trim();
+      const st00 = ds.get(chatId);
+      if (turn.discountAnswered && !turn.ownGiven && st00 && st00.step === 'type' && /\d/.test(own00) && /[a-z]{3,}/i.test(own00.replace(/\d+/g, ''))) {
+        turn.ownGiven = true;
+        store.log('staff-tools', `${chatId}: discount_setup second answer — their own "${own00.slice(0, 30)}" to the form at "type"`);
+        const done0 = await bot.answerDiscount({ ...m, body: own00 }, own00, capture, tt);
+        return JSON.stringify({ inProgress: Boolean(ds.get(chatId)), accepted: Boolean(done0), formSays: said.join('\n\n') || null });
+      }
+      if (turn.discountAnswered) {
+        store.log('staff-tools', `${chatId}: discount_setup answer again in the same turn — refused`);
+        const still = ds.get(chatId);
+        // Their message also carries the rule ("bosch 8%" sent while the account was being picked): quick, now.
+        const own0 = String((c.message && c.message.body) || '');
+        if (still && still.row && /\d/.test(own0) && /[a-z]{3,}/i.test(own0.replace(/\d+/g, '')) && !/^\s*\d+\s*(din|days?|mahin|months?|saal|years?)\b/i.test(own0)) {
+          store.log('staff-tools', `${chatId}: discount_setup second answer, their message is a rule — quick asked for`);
+          return JSON.stringify({ accepted: false, next: `The customer is now ${still.row.name}. THEIR message also holds the rule: call discount_setup action "quick" with kind, target, percent or salePrice (and duration if they said it) exactly from their message — no customer param.` });
+        }
+        return JSON.stringify({ accepted: false, formStillAsks: (still && still.lastAsked) || null, note: 'Their message answered ONE question and it is taken. Send them the question the form asks now (formStillAsks) and wait for their reply — never answer it for them.' });
+      }
+      turn.discountAnswered = true;
+      // The whole rule written to "Isi customer ka discount setup karein?": quick, with the customer shown — not an answer.
+      {
+        const st1 = ds.get(chatId);
+        const own1 = String((c.message && c.message.body) || '');
+        if (st1 && st1.step === 'confirmCustomer' && st1.row && /\d/.test(own1) && own1.trim().split(/\s+/).length >= 3) {
+          turn.discountAnswered = false;
+          store.log('staff-tools', `${chatId}: discount_setup answer at confirmCustomer is a whole rule — quick asked for`);
+          return JSON.stringify({ accepted: false, next: `Their message is the rule itself for ${st1.row.name} (the customer shown is taken): call discount_setup action "quick" now with kind, target, percent or salePrice, and duration exactly from THEIR message — no customer param.` });
+        }
+      }
+      let text = String(answer != null ? answer : m.body || '').trim();
+      // THEIR WORDS, NEVER THE ASSISTANT'S (15 Dec, real-model run: to "bosch 8%" the assistant answered the account list
+      // "2" and "haan" itself, and cut "15 din" to "15", which became the minimum quantity). An answer not in what they
+      // wrote this turn: their message itself goes to the form.
+      const own = String((c.message && c.message.body) || '').trim();
+      const flat = (x) => String(x || '').toLowerCase().replace(/\s+/g, ' ').trim();
+      if (own && text && !flat(own).includes(flat(text))) {
+        store.log('staff-tools', `${chatId}: discount_setup answer "${text.slice(0, 40)}" is not in their message — their own words "${own.slice(0, 40)}" go to the form`);
+        text = own;
+      }
       const done = await bot.answerDiscount({ ...m, body: text }, text, capture, tt);
       if (!done && !said.length) {
         const still = ds.get(chatId);
@@ -1496,7 +1606,7 @@ const discountSetupTool = tool(
   {
     name: 'discount_setup',
     description:
-      'Set up or change a discount rule for a customer — every time a staff member wants a discount ("discount set karna hai", "isko 10% de do", "discount badhao"). ONE MESSAGE WITH THE BRAND OR EXACT PART NUMBER AND THE %, a customer already chosen ("maruti pe 10% discount set kardo", "16510M68K10 pe 5% kar do"): A CHANGE TO THE CARD on screen ("ford nahi maruti kar do", "8% kar do", "30 din kar do", "min qty 5", "2 number hata do", "hyundai 5% bhi add karo"): action "edit" with only what changes (which, for a card of several) — never "answer", never a new "quick". action "quick" with kind, target (the brand or part number as they wrote it) and percent (several in one message: all of them in rules, ONE call — never one call per brand) — min qty, max qty and amounts take their defaults (1, none, none); how long is asked unless their message says it (pass it as duration only then); then the confirmation card; each reply of theirs goes to "answer". A REPLY TO AN OPEN FORM THAT ALREADY GIVES THE BRAND OR PART NUMBER AND THE % OR ₹ PRICE (and maybe how long) — "CT5W30SS50L es item ko 13000 main sale krna hai 30 days ke liye", "maruti 10%": action "quick" with them (it replaces the form; never one question at a time for what they already said). A part with a ₹ sale price ("16510M68K10 120 rs mein") is quick too, with salePrice instead of percent (a brand takes a % only). Without a brand/part AND a % or ₹ price, or a part name rather than its number: action "start"; then "answer" with each thing they say, exactly as they wrote it, while it is open (also after new_account, which opens it by itself for the new customer); "cancel" if they drop it; "status" for the question it waits on. It returns formSays: send it to them EXACTLY as it is — every question, one at a time, nothing skipped, nothing answered for them. If they ask about a question ("zaroori hai?", "ye kya hai?"), pass that too: the form answers it politely and asks again.',
+      'Set up or change a discount rule for a customer — every time a staff member wants a discount ("discount set karna hai", "isko 10% de do", "discount badhao"). THE CUSTOMER NAMED IN THE SAME MESSAGE AS THE RULE ("goodwill motors maruti pe 5% 1 mahine"): action "quick" with customer set to that name/number — never the desk, never find_customer first. ONE MESSAGE WITH THE BRAND OR EXACT PART NUMBER AND THE %, a customer already chosen ("maruti pe 10% discount set kardo", "16510M68K10 pe 5% kar do"): A CHANGE TO THE CARD on screen ("ford nahi maruti kar do", "8% kar do", "30 din kar do", "min qty 5", "2 number hata do", "hyundai 5% bhi add karo"): action "edit" with only what changes (which, for a card of several) — never "answer", never a new "quick". action "quick" with kind, target (the brand or part number as they wrote it) and percent (several in one message: all of them in rules, ONE call — never one call per brand) — min qty, max qty and amounts take their defaults (1, none, none); how long is asked unless their message says it (pass it as duration only then); then the confirmation card; each reply of theirs goes to "answer". A REPLY TO AN OPEN FORM THAT ALREADY GIVES THE BRAND OR PART NUMBER AND THE % OR ₹ PRICE (and maybe how long) — "CT5W30SS50L es item ko 13000 main sale krna hai 30 days ke liye", "maruti 10%": action "quick" with them (it replaces the form; never one question at a time for what they already said). A part with a ₹ sale price ("16510M68K10 120 rs mein") is quick too, with salePrice instead of percent (a brand takes a % only). Without a brand/part AND a % or ₹ price, or a part name rather than its number: action "start"; then "answer" with each thing they say, exactly as they wrote it, while it is open (also after new_account, which opens it by itself for the new customer); "cancel" if they drop it; "status" for the question it waits on. It returns formSays: send it to them EXACTLY as it is — every question, one at a time, nothing skipped, nothing answered for them. If they ask about a question ("zaroori hai?", "ye kya hai?"), pass that too: the form answers it politely and asks again.',
     schema: z.object({
       action: z.enum(['quick', 'edit', 'start', 'answer', 'cancel', 'status']),
       answer: z.string().optional().describe('their reply, exactly as they wrote it'),
@@ -1512,6 +1622,7 @@ const discountSetupTool = tool(
       remove: z.boolean().optional().describe('edit, on a card of several: true drops that rule'),
       minQty: z.number().optional().describe('quick / edit: minimum quantity, only if they say it'),
       duration: z.string().optional().describe('quick: how long, ONLY if their message says it ("30 din", "3 mahine", "1 saal", "hamesha") — never filled in otherwise'),
+      customer: z.string().optional().describe('quick: the customer as they wrote it in THIS message (name, phone or GST) when no customer is chosen yet — found and chosen here, no find_customer first'),
     }),
   },
 );
@@ -1649,20 +1760,35 @@ const customerGroupTool = tool(
     const turn = String(m.id || '').split(':desk')[0];
     const cg = require('../../core/customerGroup');
     const asked = groupAsks.get(chatId);
+    // AN ADMIN MAY HAVE IT TRIED ONCE in WhatsApp's pause (founder, 18 Dec: "Yes, add it"; live, The MANIC MECHANIC was
+    // made at 6:33 pm by the dashboard's try, 14 hours before the pause ended). Warned first: a refusal starts it again.
+    const canNow = Boolean(cg.pausedUntil()) && cfg.adminNumbers.some((a) => ten10(a) === me);
 
     if (confirm) {
       // HIS OWN OK, to the preview put in an earlier message.
       const shown = asked && asked.askedOn && asked.askedOn !== turn;
-      const own = shown && m.body ? await require('../../core/replyReader').readReply({ question: `Make the WhatsApp group "${cg.nameFor(asked.name)}"?`, reply: String(m.body), options: { yes: 'ok, make the group', no: 'do not make it' }, phone: me }).catch(() => null) : null;
-      if (!own || own.answer !== 'yes') {
+      const own = shown && m.body ? await require('../../core/replyReader').readReply({ question: `Make the WhatsApp group "${cg.nameFor(asked.name)}"?`, reply: String(m.body), options: { yes: canNow ? 'ok, make the group when the pause ends' : 'ok, make the group', no: 'do not make it', ...(canNow && asked.canNow ? { now: 'do not wait for the pause to end, try making it once right now ("abhi try karo", "try now")' } : {}) }, phone: me }).catch(() => null) : null;
+      const tryNow = Boolean(own && own.answer === 'now' && canNow);
+      if (!own || (own.answer !== 'yes' && !tryNow)) {
         if (own && own.answer === 'no') groupAsks.delete(chatId);
         store.log('staff-tools', `${chatId}: customer group ${asked ? 'for ' + asked.name : ''} — not made, ${shown ? 'his words are not an ok' : 'nothing shown to him yet'}`);
         return JSON.stringify({ made: false, nextStep: own && own.answer === 'no' ? 'He said no: nothing is made. Say so in one line.' : asked ? `NOT made. Paste the preview again and wait for HIS own "ok".` : 'NOT made. Ask for the customer\'s 10-digit number first.' });
       }
       groupAsks.delete(chatId);
       const answers = { phone: asked.phone, createdByPhone: '91' + me };
-      const g = await cg.create(c.bot || null, { accountId: asked.accountId, firm: asked.name, answers, branchId: asked.branchId || null }).catch((e) => ({ failed: String((e && e.message) || e).slice(0, 120) }));
-      store.log('staff-tools', `${chatId}: customer group for ${asked.name} (account ${asked.accountId}) on the admin's ok — ${g.groupId ? 'made ' + g.groupId : g.skipped || g.failed}`);
+      const g = await cg.create(c.bot || null, { accountId: asked.accountId, firm: asked.name, answers, branchId: asked.branchId || null, askedBy: chatId, now: tryNow }).catch((e) => ({ failed: String((e && e.message) || e).slice(0, 120) }));
+      store.log('staff-tools', `${chatId}: customer group for ${asked.name} (account ${asked.accountId}) on the admin's ${tryNow ? '"try now"' : 'ok'} — ${g.groupId ? 'made ' + g.groupId : g.skipped || g.failed}`);
+      if (!g.groupId && g.skipped !== 'already has a group' && (cg.limited(g.failed) || cg.pausedUntil())) {
+        // Kept to make later; an admin may still say "abhi try karo" to this message. Not after a try just refused.
+        const offer = canNow && !tryNow;
+        if (offer) groupAsks.set(chatId, { ...asked, askedOn: turn, canNow: true, at: Date.now() });
+        return JSON.stringify({
+          made: false,
+          why: "WhatsApp's limit on new groups",
+          say: (tryNow ? 'Abhi ek baar try kiya — WhatsApp ne phir mana kar diya.\n' : '') + groupLimitSay(cg.nameFor(asked.name)) + (offer ? '\n\n' + tryNowLine() : ''),
+          sayRule: 'Paste "say" exactly, and nothing else.' + (offer ? ' If HIS next message asks to try it now, call create_customer_group with confirm: true.' : ''),
+        });
+      }
       if (!g.groupId) return JSON.stringify({ made: false, why: g.skipped === 'already has a group' ? 'it already has a group' : 'the group could not be made just now — it can be made by hand', say: g.skipped === 'already has a group' ? `${asked.name} ka group pehle se hai.` : `${cg.nameFor(asked.name)} abhi nahi ban paya — haath se bana dijiye.` });
       return JSON.stringify({ made: true, say: `👥 *${g.name}* ban gaya — invite link ${(g.sentTo || []).length} logon ko bhej diya.${(g.failed || []).length ? ' (' + g.failed.length + ' ko nahi gaya)' : ''}${g.link ? '\n' + g.link : ''}`, sayRule: 'Paste "say" exactly.' });
     }
@@ -1684,7 +1810,7 @@ const customerGroupTool = tool(
     const agent = await require('../../core/customerAgent').agentFor(cust.buyerId, name).catch(() => null);
     const state = await cg.stateFor(cust.buyerId, { gstNo: cust.gstNo });
     const members = cg.membersFor({ phone: '91' + num, createdByPhone: '91' + me, state, agentPhone: agent && agent.phone });
-    groupAsks.set(chatId, { accountId: Number(cust.buyerId), name, phone: '91' + num, branchId: cust.branchId || null, askedOn: turn, at: Date.now() });
+    groupAsks.set(chatId, { accountId: Number(cust.buyerId), name, phone: '91' + num, branchId: cust.branchId || null, askedOn: turn, canNow, at: Date.now() });
     store.log('staff-tools', `${chatId}: customer group for ${name} (account ${cust.buyerId}, +91${num}) — shown to the admin, waiting for his ok`);
     const show = [
       '👥 *Naya WhatsApp group*',
@@ -1695,16 +1821,17 @@ const customerGroupTool = tool(
       `*Agent:* ${agent ? agent.name || '+' + agent.phone : 'portal pe nahi — aap add honge'}`,
       `*Members:* ${members.length}`,
       '',
+      ...(cg.pausedUntil() ? [`⚠️ WhatsApp ne abhi naye group rok diye hain — OK karenge to ${limitEnds()} ke baad khud ban jayega.`, ...(canNow ? [tryNowLine(Number(cust.buyerId))] : []), ''] : []),
       'Bana dun? *OK* likhiye.',
     ].join('\n');
-    return JSON.stringify({ made: false, show, showRule: 'Paste "show" exactly as it is and nothing else. Only after HIS own reply says ok/haan, call create_customer_group with confirm: true.' });
+    return JSON.stringify({ made: false, show, showRule: `Paste "show" exactly as it is and nothing else. Only after HIS own reply says ok/haan${canNow ? ' (or asks to try it now)' : ''}, call create_customer_group with confirm: true.` });
   },
   {
     name: 'create_customer_group',
-    description: 'ADMINS, GROUP MAKERS AND EVERY SALES AGENT. Make the WhatsApp group "<Customer> X Cartrends" for an existing customer when an admin gives the customer\'s number and asks ("9868332898 iska group bana do"). First call with customerNumber: it is looked up on the Dealer Portal and a preview comes back to paste. Call again with confirm: true only after the admin\'s own reply says ok. A customer who already has a group gets no second one.',
+    description: 'ADMINS, GROUP MAKERS AND EVERY SALES AGENT. Make the WhatsApp group "<Customer> X Cartrends" for an existing customer when an admin gives the customer\'s number and asks ("9868332898 iska group bana do"). First call with customerNumber: it is looked up on the Dealer Portal and a preview comes back to paste. Call again with confirm: true only after the admin\'s own reply says ok, or "abhi try karo" when the preview or the last message offered it. A customer who already has a group gets no second one.',
     schema: z.object({
       customerNumber: z.string().optional().describe('the customer\'s 10-digit mobile number, as the admin gave it — or leave it out when he named the customer and find_customer / use_customer has just chosen it'),
-      confirm: z.boolean().optional().describe('true only after the admin said ok to the preview'),
+      confirm: z.boolean().optional().describe('true only after the admin said ok (or "abhi try karo") to the preview'),
     }),
   },
 );
@@ -1712,4 +1839,26 @@ const customerGroupTool = tool(
 const TOOLS = [customerGroupTool, oneByOne, searchOpenAgain, findCustomer, useCustomer, takeList, partsFromPdf, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
 // request_discount stays for its checks (scripts/smoke); agents get discount_setup.
-module.exports = { _incompleteNumbers: incompleteNumbers, _wholeNumbersAsWritten: wholeNumbersAsWritten, customerFirst, TOOLS, partDetails, listFirst, heldAskedFor: (chatId, id) => { const h = heldAsked.get(chatId); return Boolean(h && h.id === id); }, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };
+
+// WHATSAPP'S LIMIT ON NEW GROUPS (founder, 17 Dec, Shubham Maurya's D.C INTERNATIONAL: "abhi nahi ban paya — haath se
+// bana dijiye" said nothing of why). The group number may make no new group until the pause core/customerGroup set.
+function limitEnds(now = Date.now()) {
+  const until = require('../../core/customerGroup').pausedUntil(now);
+  return until ? new Date(until).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true }) : '';
+}
+// The warning an admin sees before "abhi try karo": a refusal starts the wait again for everyone in line.
+function tryNowLine(accountId = null) {
+  const list = require('../../core/customerGroup').waitingList().map(([id]) => Number(id));
+  const n = new Set(accountId ? [...list, accountId] : list).size;
+  const hours = Math.max(1, Number(process.env.WA_GROUP_PAUSE_HOURS) || 24);
+  return `Abhi ek baar try karna ho to *abhi try karo* likhiye — WhatsApp ne phir mana kiya to ${hours} ghante ka wait ${n > 1 ? `sabhi ${n} groups ke liye ` : ''}dobara shuru hoga.`;
+}
+// It is kept and made by itself after the pause, and he is told (founder, 18 Dec; customerGroup.makeWaiting).
+function groupLimitSay(groupName, now = Date.now()) {
+  const when = limitEnds(now);
+  return `⚠️ *${groupName}* abhi nahi ban sakta — WhatsApp ne hamare group number se naye group banana kuch der ke liye rok diya hai (ek din mein bahut group bane).` +
+    `\n${when ? when + ' ke baad' : 'Rok hatne ke baad'} main khud bana dunga aur yahan bata dunga — dobara bolne ki zaroorat nahi.` +
+    '\nJaldi chahiye to kisi aur phone se group bana ke customer aur hamara group number add kar dijiye.';
+}
+
+module.exports = { _groupLimitSay: groupLimitSay, _incompleteNumbers: incompleteNumbers, _wholeNumbersAsWritten: wholeNumbersAsWritten, customerFirst, TOOLS, partDetails, listFirst, heldAskedFor: (chatId, id) => { const h = heldAsked.get(chatId); return Boolean(h && h.id === id); }, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

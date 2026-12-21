@@ -35,7 +35,7 @@ const check = (n, ok, extra) => { if (ok) { pass++; console.log('  ok   ' + n); 
   const bot = { transport: {
     sendToChat: async (chat, text) => { out.push({ chat, text }); return 'id' + out.length; },
     sendImage: async (chat, buf, mime, caption) => { out.push({ chat, image: mime, caption }); return 'img'; },
-    sendDocument: async (chat, buf, name) => { out.push({ chat, doc: name }); return 'doc'; },
+    sendDocument: async (chat, buf, name, mime, caption) => { out.push({ chat, doc: name, text: caption || '' }); return 'doc'; },
     sendText: async (to, text) => { out.push({ to, text }); return 'txt'; },
   }, recordOutgoing: () => {} };
   const row = (id, extra) => ({ order_id: id, odoo_so_name: 'S' + id, dispatched_at: '2026-11-17T09:51:45', invoice_no: 'BILL-' + id, transporter: 'Kuldeep', ...extra });
@@ -43,9 +43,9 @@ const check = (n, ok, extra) => { if (ok) { pass++; console.log('  ok   ' + n); 
   // Dispatched.
   portal._setMockLookups({ dispatches: [row(5001, { status: 'dispatched' }), row(5002, { status: 'dispatched' })], pods: {} });
   await ou.runOnce(bot);
-  check('group customer: dispatched posted in the group', out.some((x) => x.chat === GROUP && /Order 5001/.test(x.text) && /dispatch ho gaya/.test(x.text)), out);
+  check('group customer: dispatched posted in the group', out.some((x) => x.chat === GROUP && /Order 5001/.test(x.text) && /dispatch ho gaya/.test(x.text) && /\.pdf$/.test(x.doc || '')), out); // with the bill (17 Dec)
   check('...and nothing to the customer number or agent', !out.some((x) => x.to && (/9810000001/.test(x.to) || (x.text && /5001/.test(x.text)))), out);
-  check('no group: the customer is told on their number', out.some((x) => x.to && /9810000002/.test(x.to) && /Aapka Order 5002/.test(x.text)), out);
+  check('no group: the customer is told on their number', out.some((x) => /9810000002/.test(x.to || x.chat || '') && /Aapka Order 5002/.test(x.text)), out);
   check('no group: the agent Z is told, naming the customer', out.some((x) => x.to === Z && /ABC Auto · Order 5002/.test(x.text) && /dispatch ho gaya/.test(x.text)), out);
   check('the agent who punched it (X) is not sent it', !out.some((x) => x.to === X), out);
 

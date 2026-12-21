@@ -391,6 +391,11 @@ async function handleMedia(bot, m, reply, t) {
               `\n(${noQty} item ki qty file mein nahi thi — 1 maan li hai)`,
             )
           : '');
+      // A BIG SHEET IS ANSWERED AT ONCE, then checked (17 Dec, Prateek Sir: 152 lines, nearly 4 minutes of nothing).
+      // Not when the staff agent reads the desk's words (it writes its own).
+      if (lines.length >= require('../core/sheetJobs').ackMin() && typeof m._capture !== 'function') {
+        await reply(require('../core/sheetJobs').ackText(lines.length, t, m.fileName || '')).catch(() => {});
+      }
       return bot.processOrderLines(m, lines, reply, head, {
         fromSheet: true,
         fromPhoto: true, // a re-sent file means "read it again", not "double it"

@@ -26,6 +26,14 @@ function groupId() {
   const d = v.replace(/\D/g, '');
   return d ? 'wag-' + d + '@whapi' : null;
 }
+// IS THIS THE SALES INVOICE GROUP (founder, 21 Dec: "check why bot send msg in sales invioce group about part that
+// customer ussually buy" — live: a credit-note screenshot Anik Sir posted there on 17 Dec was read as 6 parts asked, and
+// on 21 Dec the bot told the group one was back in stock). The group is for the bills the bot posts and nothing else: it
+// is never answered and nothing is offered in it. Its id even when posting there is off.
+function isIt(chatId) {
+  const v = String(process.env.SALES_INVOICE_GROUP || '').replace(/\D/g, '') || DEFAULT_GROUP;
+  return String(chatId || '').replace(/^wag-/, '').replace(/@.*$/, '') === v;
+}
 const istMs = (iso) => Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(String(iso || '')) ? iso : String(iso || '') + '+05:30') || 0;
 const dash = (v) => (v === null || v === undefined || String(v).trim() === '' ? '—' : String(v).replace(/\s+/g, ' ').trim());
 const fileSafe = (s) => String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -148,6 +156,10 @@ async function attempt(bot, job, n) {
     sent.set(key, Date.now());
     sent.set('so:' + so, Date.now());
     store.log('invoice-group', `order ${so}: bill ${ev.invoice_no || ''} posted to the Sales Invoice group`);
+    // The customer's own WhatsApp group: linked, or made (core/autoGroup, 15 Dec). Not waited on.
+    const phone = (/Phone:\s*\+?(\d{10,12})/.exec(caption) || [])[1];
+    const gst = (/GST:\s*([0-9A-Z]{15})/.exec(caption) || [])[1];
+    require('./autoGroup').consider({ accountId: job.buyerId || null, phone, gst }, 'Sales Invoice').catch(() => {});
     return true;
   } catch (e) {
     trying.delete(key);
@@ -163,4 +175,4 @@ require('./groupRetry').handle('invoice', async (bot, { job }) => {
   return attempt(bot, { ...job, order: null }, RETRY_MS.length);
 });
 
-module.exports = { onEvent, captionFor, groupId, _sent: sent, _trying: trying };
+module.exports = { onEvent, captionFor, groupId, isIt, _sent: sent, _trying: trying };

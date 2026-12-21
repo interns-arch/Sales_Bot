@@ -262,6 +262,18 @@ add('/api/portal/order-status', 'post', op("The Dealer Portal tells the bot an o
   description: 'The bot answers at once and then sends what it sends today: the SO PDF (confirmed), the bill PDF, dispatched, delivered with the signed bill in the customer group, the customer and their agent — each once, so a repeated call sends nothing. Also takes { "events": [ … ] } (up to 100). An event older than 48 hours is only noted. Open on both servers; needs `x-api-key`.',
   ok: obj({ ok: bool('true'), results: arr(obj({ order_id: str('the order'), accepted: bool('taken'), order: str("'bot' (punched by the bot) or 'portal'"), why: str('why it was not taken') })) }), errors: [400, 401, 429, 503],
 }));
+add('/api/portal/new-customer', 'post', op('The Dealer Portal tells the bot about a customer just created on the portal', {
+  tag: 'Dealer Portal → bot', auth: 'portalStatus',
+  body: obj({
+    buyer_id: int("the new customer's ACCOUNT id (dealer_portal_customer_id)"),
+    name: str('business name'), mobile: str('10-digit mobile number'), gst_no: str('GSTIN, when there is one'),
+    contact_person: str('who to talk to'), email: str('email'), address: str('address'), city: str('city'), state: str('state'), pincode: str('PIN code'),
+    home_branch_dealer_id: int('home branch'), agent: str("the sales agent's portal login (achead2name)"), agent_mobile: str("the agent's mobile, when known"),
+    group_name: str('the portal group, e.g. "Agent Ronak- 98xxxxxxxx"'), created_by: str('who created it'), created_at: str('India time'),
+  }, ['buyer_id', 'name', 'mobile']),
+  description: 'Or { "customers": [ … ] } with 1 to 50. The bot answers at once, then: knows the customer by their number right away, makes their WhatsApp group (a dealer with a sales agent, at most 15 groups a day, else queued for 9 am) and tells their sales agent (or the no-agent person). Nothing is sent to the customer. The same account sent again is answered already: true and nothing is done twice.',
+  ok: obj({ ok: bool('true'), results: arr(obj({ buyer_id: int('the account'), accepted: bool('taken'), already: bool('sent before'), why: str('why it was not taken') })) }), errors: [400, 401, 429, 503],
+}));
 
 // ---------------------------------------------------------------- webhook
 add('/webhook/wa', 'get', op('Meta webhook verification handshake', { tag: 'WhatsApp webhook', auth: 'none', params: [query('hub.mode', 'subscribe'), query('hub.verify_token', 'must match the configured verify token'), query('hub.challenge', 'echoed back')], okType: 'text/plain', ok: str('the challenge'), errors: [] }));

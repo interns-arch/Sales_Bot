@@ -23,6 +23,8 @@ const READS = {
   'castrol 5w30 mrp 2810 wala': { item: 'engine oil', brand: 'Castrol', grade: ['5w30'], size: null, mrp: 2810, query: 'engine oil 5w30 castrol' },
   'cartrend 5w40 3.5 ltr': { item: 'engine oil', brand: 'Cartrends', grade: ['5w40'], size: '3500 ml', query: 'engine oil 5w40 cartrends' },
   'cartrend wiper blade 22 number': { item: 'wiper blade', brand: 'Cartrends', grade: [], size: '22 inch', query: 'wiper blade cartrends' },
+  // Live 16 Dec, Bohara Motors: the model said 74 L; the code is the car (what a real read may still slip, the guard drops).
+  '74l bonnet': { item: 'bonnet', brand: null, grade: [], size: '74000 ml', car: 'Swift 2nd Gen / Dzire 2nd Gen / Ertiga 1st Gen', model: '74L', query: 'bonnet swift' },
   'brake pad swift': { item: 'brake pad', brand: null, grade: [], size: null, car: 'Swift', query: 'brake pad swift' },
 };
 let calls = 0;
@@ -33,6 +35,8 @@ const ROWS = [
   { partNo: 'CT5W30SS3.5L', name: 'Car Engine Oil | Cartrends | 5w30 Semi Synthetic | 3500ml', price: 869, available: 245 },
   { partNo: 'CT5W30SS50L', name: 'Car Engine Oil | Cartrends | 5w30 Semi Synthetic | 50 Ltr', price: 11000, available: 9 },
   { partNo: 'CSMAGATECSUV5W3035L', name: 'Car Engine Oil | Magnatec SUV 5w30 | 3.5 Ltr', price: 2810, available: 6 },
+  { partNo: '57300M74L00', name: 'Bonnet | Swift 2nd Gen / Dzire', price: 4200, available: 0 },
+  { partNo: '57420M67L00', name: 'Bonnet Hinge| Left Side | WagonR 2nd Gen', price: 158, available: 0 },
   { partNo: 'CTWBSI26P-16 Inch', name: 'Wiper Blade | Cartrends | 16 Inches', price: 300, available: 50 },
   { partNo: 'CTWBSI26P-22 Inch', name: 'Wiper Blade | Cartrends | 22 Inches', price: 380, available: 40 },
 ];
@@ -68,8 +72,8 @@ parts.brandsOf = async (nos) => new Map(nos.map((n) => [String(n).toUpperCase().
   check('keepMatching drops a 5w30 for a 5w40 ask, saying why', k4.kept.length === 0 && k4.dropped.length === 2 && /grade/.test(spec.whyNot(k4.dropped[1].wrong)), k4);
 
   const s5 = await spec.read('castrol 5w30 mrp 2810 wala');
-  check('MRP 2810 Castrol: Magnatec fits', spec.check(s5, { ...ROWS[3], brand: 'CASTROL' }).ok);
-  check('MRP 2810 asked, ₹2,720 part: wrong MRP', spec.check(s5, { ...ROWS[0], brand: 'CASTROL' }).wrong.some((w) => w.what === 'mrp'));
+  check('MRP 2810 Castrol: Magnatec fits', spec.check(s5, { ...ROWS[3], brand: 'CASTROL', mrp: 2810 }).ok);
+  check('MRP 2810 asked, ₹2,720 part: wrong MRP', spec.check(s5, { ...ROWS[0], brand: 'CASTROL', mrp: 2720 }).wrong.some((w) => w.what === 'mrp'));
 
   const s6 = await spec.read('cartrend wiper blade 22 number');
   const g6 = await spec.search(s6);
@@ -94,6 +98,14 @@ parts.brandsOf = async (nos) => new Map(nos.map((n) => [String(n).toUpperCase().
   knowledge.learnAlias('Cartrend engine oil 5w30 3.5 ltr', 'CT5W30SS3.5L', 'console');
   const r2 = JSON.parse(await lookup.invoke({ phrase: 'Cartrend engine oil 5w30 3.5 ltr' }));
   check('...and the right one is', r2.result === 'found' && r2.partNo === 'CT5W30SS3.5L', r2);
+
+  // 74L = Swift 2nd Gen (live 16 Dec): a model code, not a 74-litre pack; a WagonR (M67L) part is the wrong car.
+  const s74 = await spec.read('74L bonnet');
+  check('74L: model M74L, no size', s74 && s74.model === 'M74L' && s74.size === null, s74);
+  check('74L bonnet: the M74L bonnet fits', spec.check(s74, { partNo: '57300M74L00', name: 'Bonnet | Swift 2nd Gen / Dzire' }).ok);
+  check('74L bonnet: a 67L hinge is the wrong car', spec.check(s74, { partNo: '57420M67L00', name: 'Bonnet Hinge| Left Side | WagonR 2nd Gen' }).wrong.some((w) => w.what === 'car'));
+  const g74 = await spec.search(s74);
+  check('74L bonnet: only 57300M74L00 offered', g74.length === 1 && g74[0].partNo === '57300M74L00', g74.map((r) => r.partNo));
 
   process.env.PART_SPEC = 'off';
   spec._cache.clear();

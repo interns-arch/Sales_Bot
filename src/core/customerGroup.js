@@ -27,6 +27,27 @@ const full = (v) => (ten(v).length === 10 ? '91' + ten(v) : '');
 function staff() {
   return require('./groupMembers').defaultPhones();
 }
+// WHATSAPP'S LIMIT ON NEW GROUPS (17 Dec: from 16 Dec 9 am Whapi answered every new group "429 too many requests";
+// the retries every 15–30 min kept it shut and 25 customers waited, D.C International given up after 9 tries).
+// One such answer pauses every AUTOMATIC group (retries, the auto-group queue) for WA_GROUP_PAUSE_HOURS (24); then one
+// is tried, and the rest follow, 15 a day. Founder, 18 Dec: "bot now make group like before when new customer create and
+// when agent say to make group" — live, three approvals at 8:44 am each tried in the pause and pushed it a day on. A new
+// customer's group and one an agent asked for now WAIT during the pause, untried, and retryFailed() makes them after it
+// and tells whoever asked. Only the dashboard's own "Make group" and an admin's "abhi try karo" (now: true) try in the pause.
+const limited = (why) => /\b429\b|too many requests|rate.?limit/i.test(String(why || ''));
+const pauseMs = () => Math.max(1, Number(process.env.WA_GROUP_PAUSE_HOURS) || 24) * 60 * 60 * 1000;
+function pausedUntil(now = Date.now()) {
+  const t = Number(store.load().customerGroupsPausedUntil) || 0;
+  return t > now ? t : 0;
+}
+function clearPause() {
+  const st = store.load();
+  if (!st.customerGroupsPausedUntil) return false;
+  delete st.customerGroupsPausedUntil;
+  store.save();
+  store.log('group', 'new-group pause lifted by hand');
+  return true;
+}
 const nameFor = (firm) => `${String(firm || 'Customer').replace(/\s+/g, ' ').trim().slice(0, 80)} X Cartrends`;
 
 // Who goes in: the customer's number, their contact (POC) number, the staff,
@@ -69,7 +90,8 @@ function inviteText(firm, link, t) {
 
 // -> { groupId, link, sentTo, failed } | { skipped }. Never throws: the account
 // is open whatever happens to its group.
-async function create(bot, { accountId, firm, answers, branchId } = {}) {
+// askedBy: the chat told when a group that had to wait is made. Not made because of the limit -> { failed, waiting, until }.
+async function create(bot, { accountId, firm, answers, branchId, askedBy, now = false } = {}) {
   const whapi = require('../integrations/whapi');
   if (String(process.env.NEW_CUSTOMER_GROUP || 'true') === 'false') return { skipped: 'switched off' };
   if (!whapi._settings().token) return { skipped: 'Whapi is not set up' };
@@ -80,8 +102,18 @@ async function create(bot, { accountId, firm, answers, branchId } = {}) {
   const had = st.customerGroups[accountId];
   if (had && had.groupId) return { skipped: 'already has a group', ...had };
   // THE CUSTOMER'S AGENT, as the portal maps the account (founder, 29 Oct).
-  const agent = await require('./customerAgent').agentFor(accountId, firm).catch(() => null);
   const state = await stateFor(accountId, answers);
+  const asked = [...new Set([...((had && had.retry && had.retry.askedBy) || []), askedBy].filter(Boolean))];
+  const a = answers || {};
+  const retry = { firm, branchId: branchId || null, askedBy: asked, answers: { state: state || null, phone: a.phone || null, contactPhone: a.contactPhone || null, pocNumbers: Array.isArray(a.pocNumbers) ? a.pocNumbers : [], createdByPhone: a.createdByPhone || null } };
+  if (!now && pausedUntil()) {
+    const failed = 'too many requests — waiting for the pause to end, not tried';
+    st.customerGroups[accountId] = { ...(had || {}), failed, failedAt: (had && had.retry && had.failedAt) || Date.now(), tries: (had && had.tries) || 0, retry };
+    store.save();
+    store.log('group', `${firm}: customer group waits for WhatsApp's limit to end — made by itself after`);
+    return { failed, waiting: true, until: pausedUntil() };
+  }
+  const agent = await require('./customerAgent').agentFor(accountId, firm).catch(() => null);
   const members = membersFor({ ...(answers || {}), state, agentPhone: agent && agent.phone });
   let groupId;
   let link;
@@ -92,20 +124,24 @@ async function create(bot, { accountId, firm, answers, branchId } = {}) {
     // TRIED AGAIN BY ITSELF (founder, 20 Nov; live, RAJ MOTORS(ROYAL AUTOMOBILES): Whapi answered "need channel
     // authorization for create group" once, and nothing tried again). Kept with what it needs; retryFailed() makes it.
     const why = String((e && e.message) || e).slice(0, 160);
-    const a = answers || {};
     const tries = ((had && had.tries) || 0) + 1;
     st.customerGroups[accountId] = {
       ...(had || {}),
       failed: why,
       failedAt: Date.now(),
       tries,
-      retry: { firm, branchId: branchId || null, answers: { state: state || null, phone: a.phone || null, contactPhone: a.contactPhone || null, pocNumbers: Array.isArray(a.pocNumbers) ? a.pocNumbers : [], createdByPhone: a.createdByPhone || null } },
+      retry,
     };
+    if (limited(why)) {
+      st.customerGroupsPausedUntil = Date.now() + pauseMs();
+      store.log('group', `WhatsApp limit on new groups — automatic groups paused until ${new Date(st.customerGroupsPausedUntil + 19800000).toISOString().slice(0, 16).replace('T', ' ')} IST`);
+    }
     store.save();
     store.log('group', `${firm}: customer group NOT made (try ${tries}) — ${why}${tries < MAX_TRIES ? ' — tried again by itself' : ' — given up; ask the bot "<number> iska group bana do"'}`);
-    return { failed: why };
+    return limited(why) ? { failed: why, waiting: true, until: pausedUntil() } : { failed: why };
   }
   st.customerGroups[accountId] = { groupId, link, name: nameFor(firm), members, at: new Date().toISOString() };
+  delete st.customerGroupsPausedUntil;
   st.customerGroupsOkAt = Date.now(); // Whapi makes groups again: the ones given up before this get another round (retryFailed)
   store.save();
   // The group is this customer from the first message.
@@ -143,6 +179,16 @@ async function create(bot, { accountId, firm, answers, branchId } = {}) {
   }
   st.customerGroups[accountId] = { ...st.customerGroups[accountId], sentTo, failed };
   store.save();
+  // WHOEVER ASKED WHILE IT HAD TO WAIT is told now (the one asking in this very call hears it from the caller).
+  for (const chat of asked.filter((c) => c !== askedBy)) {
+    try {
+      const text = require('./lang').for(chat)(`👥 WhatsApp group *${nameFor(firm)}* is made now.\n${link || ''}`.trim(), `👥 WhatsApp group *${nameFor(firm)}* ab ban gaya.\n${link || ''}`.trim());
+      const id = await bot.transport.sendToChat(chat, text);
+      if (bot.recordOutgoing) bot.recordOutgoing(chat, id, text);
+    } catch (e) {
+      store.log('group', `${firm}: ${chat} not told the group is made — ${String((e && e.message) || e).slice(0, 100)}`);
+    }
+  }
   return { groupId, link, name: nameFor(firm), members, sentTo, failed };
 }
 
@@ -151,7 +197,7 @@ async function create(bot, { accountId, firm, answers, branchId } = {}) {
 const MAX_TRIES = 8;
 let retrying = false;
 async function retryFailed(bot, now = Date.now()) {
-  if (retrying) return 0;
+  if (retrying || pausedUntil(now)) return 0;
   retrying = true;
   let made = 0;
   try {
@@ -163,6 +209,9 @@ async function retryFailed(bot, now = Date.now()) {
     const okAt = Math.max(Number(st.customerGroupsOkAt) || 0, ...Object.values(all).map((x) => (x && x.groupId && Date.parse(x.at)) || 0));
     for (const [accountId, g] of Object.entries(all)) {
       if (!g || g.groupId || !g.retry) continue;
+      // Stopped by WhatsApp's limit: makeWaiting() below, one at a time — not here, all at once.
+      if (limited(g.failed)) continue;
+      if (pausedUntil()) break;
       const backAfterOutage = (g.tries || 0) >= MAX_TRIES && okAt > (g.failedAt || 0);
       if ((g.tries || 0) >= MAX_TRIES && !backAfterOutage) continue;
       if (!backAfterOutage && now - (g.failedAt || 0) < 15 * 60 * 1000 * (g.tries || 1)) continue;
@@ -172,10 +221,34 @@ async function retryFailed(bot, now = Date.now()) {
         store.log('group', `${g.retry.firm}: customer group made on try ${(g.tries || 0) + 1}`);
       }
     }
+    made += await makeWaiting(bot, now);
   } finally {
     retrying = false;
   }
   return made;
+}
+// THE GROUPS THAT WAITED FOR WHATSAPP'S LIMIT (founder, 18 Dec): after the pause, the one waiting longest, one a pass (a
+// pass is 5 minutes), 9 am – 9 pm, at most 15 groups a day. Refused again, create() sets the pause again and all wait.
+// With AUTO_GROUPS on, the auto-group queue makes them instead (core/autoGroup.adoptLimited).
+function waitingList() {
+  return Object.entries(store.load().customerGroups || {})
+    .filter(([, g]) => g && !g.groupId && g.retry && limited(g.failed))
+    .filter(([id]) => !require('./groupCustomer').groupFor(Number(id) || id)) // made by hand meanwhile
+    .sort((x, y) => (x[1].failedAt || 0) - (y[1].failedAt || 0));
+}
+async function makeWaiting(bot, now = Date.now()) {
+  const ag = require('./autoGroup');
+  if (ag.on() || pausedUntil(now) || !ag.workingHours(now)) return 0;
+  const all = Object.entries(store.load().customerGroups || {});
+  const today = ag._ist.dayOf(now);
+  if (all.filter(([, g]) => g && g.groupId && g.at && ag._ist.dayOf(Date.parse(g.at)) === today).length >= ag.perDay()) return 0;
+  const waiting = waitingList();
+  if (!waiting.length) return 0;
+  const [id, g] = waiting[0];
+  const r = await create(bot, { accountId: Number(id) || id, firm: g.retry.firm, answers: g.retry.answers, branchId: g.retry.branchId });
+  if (!r || !r.groupId) return 0;
+  store.log('group', `${g.retry.firm}: group made after WhatsApp's limit — ${waiting.length - 1} more wait`);
+  return 1;
 }
 let timer = null;
 function start(bot) {
@@ -184,4 +257,4 @@ function start(bot) {
   if (timer.unref) timer.unref();
 }
 
-module.exports = { create, retryFailed, start, MAX_TRIES, membersFor, stateFor, nameFor, greetingText, _staff: staff };
+module.exports = { waitingList, create, retryFailed, start, MAX_TRIES, limited, pausedUntil, clearPause, membersFor, stateFor, nameFor, greetingText, _staff: staff };

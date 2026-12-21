@@ -62,7 +62,7 @@ const repeatOffer = tool(
     // a yes to two pitched parts never punches parts they did not answer for.
     const before = require('../../core/orders').findDraft(ctx.chatId);
     const onlyPitch = !(before && (before.lines || []).length);
-    const added = JSON.parse(await addToOrder.invoke({ items, confirmed: true }, config));
+    const added = JSON.parse(await addToOrder.invoke({ items, confirmed: true }, { ...config, configurable: { ...(config && config.configurable), notAsked: true } }));
     if (!added || !added.addedToCart) return JSON.stringify({ added: false, cart: added, note: 'The parts could not be put in the cart: say so in a line and ask them to send the part numbers again.' });
     const draft = JSON.parse(await confirmOrder.invoke(onlyPitch ? { answer: 'yes' } : {}, onlyPitch ? { ...config, configurable: { ...cfg, pitchYes: true } } : config));
     if (draft && draft.placed) {

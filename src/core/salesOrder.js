@@ -1300,7 +1300,7 @@ async function orderFor(bot, m, chosen, reply, t, lead = null) {
   let dropped = 0;
   if (old && old.lines.length && !(old.portalCustomer && old.portalCustomer.buyerId === c.buyerId)) {
     dropped = old.lines.length;
-    orders.cancel(old);
+    orders.cancel(old, { switching: true });
   }
   store.log('sales', m.from + ' is ordering for ' + c.name + ' (buyer ' + c.buyerId + ')' + (dropped ? ', cleared ' + dropped + ' earlier line(s)' : ''));
   const note = dropped ? t(' (cleared the earlier ' + dropped + ' item(s))', ' (pichhle ' + dropped + ' item hata diye)') : '';
@@ -1851,7 +1851,7 @@ async function punchAnalysed(bot, m, d, reply, t) {
   const orders = require('./orders');
   const c = d.ctx;
   const old = orders.findDraft(m.chatId);
-  if (old && old.lines.length && !(old.portalCustomer && old.portalCustomer.buyerId === c.buyerId)) orders.cancel(old);
+  if (old && old.lines.length && !(old.portalCustomer && old.portalCustomer.buyerId === c.buyerId)) orders.cancel(old, { switching: true });
   sessions.set(m.chatId, { stage: 'active', customer: c, at: Date.now() });
   // Every part of a several-part analysis, or the one part.
   const items = d.items && d.items.length ? d.items : [{ part: d.part, qty: d.qty }];

@@ -212,15 +212,32 @@ async function setQty(order, item, qty) {
   return true;
 }
 
+// WHICH LINES A NAME MEANS (founder, 18 Dec: "if customer say any specfic part to remove then bot remove only that
+// part"). lineNamed is loose ("CT001" is in "CT001 GREEN" and "CT001 RED"), and every line it fitted was taken out. The
+// exact part number first, then the exact words, and only then the loose name.
+function linesFor(order, item) {
+  const lines = (order && order.lines) || [];
+  const k = availability.normPart(item);
+  const same = (v) => Boolean(k) && availability.normPart(v) === k;
+  for (const fits of [(l) => l.partNo && same(l.partNo), (l) => same(l.item) || same(l.requested), (l) => lineNamed(l, item)]) {
+    const hits = lines.filter(fits);
+    if (hits.length) return hits;
+  }
+  return [];
+}
+// Different parts under one name: nothing is taken out, they are asked which.
+const severalParts = (hits) => new Set(hits.map((l) => availability.normPart(l.partNo || l.item))).size > 1;
+
 function removeItem(order, item) {
-  const before = order.lines.length;
   // A line has three names: the portal's ("DISC PAD"), the part number, and
   // what the customer actually typed. Only the first was checked, so
   // "55810M75J30 hata do" never found its own line and the customer was told
   // the part was not in an order it was sitting in.
-  order.lines = order.lines.filter((l) => !lineNamed(l, item));
+  const hits = linesFor(order, item);
+  if (!hits.length || severalParts(hits)) return false;
+  order.lines = order.lines.filter((l) => !hits.includes(l));
   store.save();
-  return order.lines.length < before;
+  return true;
 }
 
 // A PLACED ORDER, as a customer-behaviour fact (core/behavior): against the
@@ -241,10 +258,19 @@ function recordPlaced(order) {
   }
 }
 
-function cancel(order) {
+// `switching`: the cart made way for another customer's; nobody said cancel.
+function cancel(order, { switching = false } = {}) {
+  const wasCart = order.status === 'draft' || order.status === 'parked';
   order.status = 'cancelled';
   order.cancelledAt = new Date().toISOString(); // "recall ORD-…" brings it back the same day (customerBot.cancelledToday)
   if (order.chatId) require('./offeredParts').forget(order.chatId);
+  // Their parts are kept in more places than the cart (core/cartClear). An order already waiting for an approval: only
+  // its own parts; what they asked about since stays.
+  if (order.chatId && !switching) {
+    const buyer = (order.portalCustomer && order.portalCustomer.buyerId) || (order.customer && order.customer.buyerId) || null;
+    if (wasCart) require('./cartClear').clear(order.chatId, buyer);
+    else require('./enquirySession').remove(order.chatId, buyer, (order.lines || []).map((l) => l.partNo || l.item));
+  }
   store.save();
   try {
     require('./inventoryIntelligence/events').onOrderCancelled(order);
@@ -599,6 +625,8 @@ async function punch(order, opts = {}) {
   // The bot's number and the portal's, kept together (core/orderMap).
   require('./orderMap').record(order).catch(() => false);
   recordPlaced(order);
+  // A priority customer's order: the admins are told (core/priorityCustomers, 17 Dec).
+  require('./priorityCustomers').onOrder(order);
   // Its parts leave the chat's open enquiry, however it was punched (core/enquirySession.ordered).
   try {
     require('./enquirySession').ordered(order.chatId, order.portalCustomer && order.portalCustomer.buyerId, (order.lines || []).map((l) => l.partNo || l.item));
@@ -619,4 +647,4 @@ async function punch(order, opts = {}) {
   };
 }
 
-module.exports = { findDraft, takeExpiredNotice, getOrCreateDraft, addLines, setQty, removeItem, cancel, summary, ack, lineText, confirm, unchecked, recheckUnchecked, WAIT_TEXT };
+module.exports = { findDraft, takeExpiredNotice, getOrCreateDraft, addLines, setQty, removeItem, linesFor, severalParts, cancel, summary, ack, lineText, confirm, unchecked, recheckUnchecked, WAIT_TEXT };

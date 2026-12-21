@@ -100,13 +100,24 @@ const OPEN_PATHS = new Set(['/webhook/wa', '/login', '/logout', '/dashboard', '/
 function loginPage(msg, next) {
   const esc = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   // THE SIGN-IN (founder, 12 Nov: "make grediant on login"): a deep red-to-black field, the form on a white card.
+  // A LIVE GRADIENT (founder, 19 Dec: "create a live gradient background of login page"): the field shifts slowly
+  // and three blurred red lights drift across it; still for anyone whose device asks for reduced motion.
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in · Cartrends AutoFlow</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px 16px;color:#171717;font:14px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased;
-background:radial-gradient(900px 520px at 12% 8%,rgba(180,35,47,.55),transparent 60%),radial-gradient(700px 480px at 92% 96%,rgba(143,29,40,.45),transparent 62%),linear-gradient(135deg,#141414 0%,#1e1213 48%,#3a1418 100%)}
-.wrap{width:100%;max-width:400px}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px 16px;color:#171717;font:14px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased;background:#141414}
+.bg{position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none;background:linear-gradient(125deg,#141414,#1e1213,#3a1418,#22090c,#141414);background-size:320% 320%;animation:shift 22s ease-in-out infinite}
+.bg i{position:absolute;display:block;border-radius:50%;filter:blur(80px);will-change:transform}
+.bg i:nth-child(1){width:560px;height:560px;top:-160px;left:-140px;background:#b4232f;opacity:.55;animation:drift1 18s ease-in-out infinite alternate}
+.bg i:nth-child(2){width:480px;height:480px;bottom:-180px;right:-140px;background:#8f1d28;opacity:.6;animation:drift2 23s ease-in-out infinite alternate}
+.bg i:nth-child(3){width:380px;height:380px;top:38%;left:58%;background:#e0636d;opacity:.22;animation:drift3 27s ease-in-out infinite alternate}
+@keyframes shift{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
+@keyframes drift1{to{transform:translate(34vw,26vh) scale(1.18)}}
+@keyframes drift2{to{transform:translate(-30vw,-22vh) scale(1.22)}}
+@keyframes drift3{to{transform:translate(-42vw,-14vh) scale(.82)}}
+@media (prefers-reduced-motion:reduce){.bg,.bg i{animation:none}}
+.wrap{position:relative;z-index:1;width:100%;max-width:400px}
 .brand{display:flex;align-items:center;gap:10px;margin:0 0 22px;color:#fff;font-size:13px;font-weight:600;letter-spacing:.04em}
 .brand i{width:3px;height:18px;border-radius:2px;background:#e0636d}.brand span{font-weight:400;color:rgba(255,255,255,.62)}
 form{background:#fff;border-radius:10px;padding:28px;box-shadow:0 24px 60px rgba(0,0,0,.35)}
@@ -123,7 +134,7 @@ button:hover{filter:brightness(1.08)}
 .err{margin-top:12px;padding:8px 10px;border-left:2px solid #b4232f;background:#f8edee;color:#8f1d28;font-size:13px}
 .foot{margin-top:18px;text-align:center;color:rgba(255,255,255,.5);font-size:12px}
 </style></head>
-<body><div class="wrap"><div class="brand"><i></i>CARTRENDS <span>AutoFlow</span></div>
+<body><div class="bg" aria-hidden="true"><i></i><i></i><i></i></div><div class="wrap"><div class="brand"><i></i>CARTRENDS <span>AutoFlow</span></div>
 <form method="post" action="/login"><h1>Sign in</h1><p>Enter your admin or super admin password.</p>
 <label for="key">Password</label><div class="pw"><input id="key" type="password" name="key" autofocus autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="••••••••"><button type="button" class="eye" id="eye" aria-label="Show password" title="Show password">Show</button></div><input type="hidden" name="next" value="${esc(next)}">
 <button type="submit">Open</button>${msg ? `<div class="err">${esc(msg)}</div>` : ''}</form>
@@ -491,6 +502,93 @@ function mountDashboard(app, bots = {}) {
       res.status(502).json({ error: 'The group list could not be read: ' + String(e.message || e).slice(0, 120) });
     }
   });
+  // THE AUTO-GROUP QUEUE (core/autoGroup; founder, 17 Dec): what waits, the next batch, the groups made; and a new order.
+  // CUSTOMER MEMORY (founder, 17 Dec): each chat's profile (editable, every version kept) and its episodes (core/memory).
+  app.get('/api/memory/chats', guard, async (req, res) => {
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const qd = q.replace(/\D/g, '');
+    const all = await require('../core/chatLog').historyChats({ limit: 5000 }).catch(() => []);
+    const rows = all.filter((c) => !q || String(c.name || '').toLowerCase().includes(q) || (qd.length >= 4 && String(c.key).includes(qd)) || String(c.key).toLowerCase().includes(q)).slice(0, 40);
+    res.json({ rows: rows.map((c) => ({ key: c.key, name: c.name || '', group: c.group, count: c.count, at: c.at })) });
+  });
+  app.get('/api/memory/chat', guard, async (req, res) => {
+    const key = String(req.query.key || '').trim();
+    if (!key) return res.status(400).json({ error: 'No chat chosen.' });
+    const m = require('../core/memory');
+    const [p, eps, hist, n] = await Promise.all([m.profile.get(key), m.store.recentEpisodes(key, 40), m.store.profileHistory(key, 20), m.store.countEpisodes(key)]);
+    res.json({ key, profile: p.profile, locked: p.locked, updatedAt: p.updatedAt, updatedBy: p.updatedBy, episodes: eps, episodeCount: n, history: hist, fields: Object.fromEntries(Object.entries(m.profile.FIELDS).map(([k, v]) => [k, { list: v[0] === 'list', max: v[1], about: v[2] }])), on: { episodes: m.episodes.on(), recall: m.on(), profile: m.profile.on() } });
+  });
+  app.put('/api/memory/chat', guard, express.json({ limit: '16kb' }), async (req, res) => {
+    const b = req.body || {};
+    const out = await require('../core/memory').profile.edit(String(b.key || ''), b.patch || {}, { by: isSuper(req) ? 'Super Admin' : 'an admin', unlock: Array.isArray(b.unlock) ? b.unlock : [] });
+    if (out.error) return res.status(400).json(out);
+    res.json(out);
+  });
+  // PRIORITY CUSTOMERS (founder, 17 Dec): the top-100 list; admins told of their orders and hand-offs (core/priorityCustomers).
+  app.get('/api/priority-customers', guard, (req, res) => res.json({ max: require('../core/priorityCustomers').MAX, list: require('../core/priorityCustomers').list(), alerts: String(process.env.PRIORITY_ALERTS || 'on').toLowerCase() !== 'off' }));
+  app.get('/api/priority-customers/search', guard, (req, res) => {
+    const q = String(req.query.q || '').trim();
+    if (q.length < 2) return res.json({ rows: [] });
+    const t = require('../core/agentCustomers').table({ q, limit: 20 });
+    if (!t) return res.json({ rows: [], loading: true });
+    res.json({ rows: (t.rows || []).slice(0, 20).map((r) => ({ accountId: r.id, name: r.name, phone: r.phone, city: r.city, agent: r.agent })) });
+  });
+  app.post('/api/priority-customers', guard, express.json({ limit: '4kb' }), (req, res) => {
+    const out = require('../core/priorityCustomers').add(req.body || {}, isSuper(req) ? 'Super Admin' : 'an admin');
+    if (out.error) return res.status(400).json(out);
+    res.json({ ...out, list: require('../core/priorityCustomers').list() });
+  });
+  app.put('/api/priority-customers', guard, express.json({ limit: '16kb' }), (req, res) => {
+    const out = require('../core/priorityCustomers').reorder((req.body || {}).order, isSuper(req) ? 'Super Admin' : 'an admin');
+    if (out.error) return res.status(400).json(out);
+    res.json({ ...out, list: require('../core/priorityCustomers').list() });
+  });
+  app.delete('/api/priority-customers/:key', guard, (req, res) => {
+    const out = require('../core/priorityCustomers').remove(req.params.key, isSuper(req) ? 'Super Admin' : 'an admin');
+    if (out.error) return res.status(404).json(out);
+    res.json({ ...out, list: require('../core/priorityCustomers').list() });
+  });
+  // ENQUIRY VS FULFILMENT, LIVE AND EARLIER DAYS (founder, 19 Dec; core/fulfilmentView): the 9 pm PDF's figures.
+  const fulfilment = (what) => async (req, res) => {
+    const view = require('../core/fulfilmentView');
+    const day = String(req.query.day || '') || view.today();
+    if (!view.valid(day)) return res.status(400).json({ error: 'Pick a day from the calendar.' });
+    res.set('Cache-Control', 'no-store');
+    try {
+      await what(view, { day, priority: req.query.priority === '1' }, res);
+    } catch (e) {
+      store.log('report', 'fulfilment on the dashboard: ' + String((e && e.message) || e).slice(0, 160));
+      res.status(500).json({ error: 'The report could not be made. Try again in a minute.' });
+    }
+  };
+  app.get('/api/fulfilment', guard, fulfilment(async (view, q, res) => res.json({ ...(await view.day(q.day, q)), at: new Date().toISOString() })));
+  app.get('/api/fulfilment/days', guard, fulfilment(async (view, q, res) => res.json({ today: view.today(), days: await view.history(q) })));
+  app.get('/api/fulfilment/pdf', guard, fulfilment(async (view, q, res) => {
+    const buf = await require('../core/brandFulfilment').pdf(await view.day(q.day, q));
+    res.set('Content-Disposition', `attachment; filename="Cartrends enquiry vs fulfilment ${q.day}${q.priority ? ' priority customers' : ''}.pdf"`);
+    res.type('application/pdf').send(buf);
+  }));
+  app.get('/api/customer-groups/queue', guard, (req, res) => res.json(require('../core/autoGroup').queueView()));
+  app.put('/api/customer-groups/queue', guard, express.json({ limit: '64kb' }), (req, res) => {
+    const by = String((req.body && req.body.by) || '').trim().slice(0, 40) || (isSuper(req) ? 'Super Admin' : 'an admin');
+    const r = require('../core/autoGroup').reorder(req.body && req.body.order, by);
+    if (r.error) return res.status(400).json({ ok: false, error: r.error });
+    res.json({ ok: true, ...require('../core/autoGroup').queueView() });
+  });
+  // "Make group" on one customer in the queue (17 Dec): tried now; the answer says made or why not.
+  app.post('/api/customer-groups/queue/:id/make', guard, async (req, res) => {
+    const ag = require('../core/autoGroup');
+    const r = await ag.makeOne(req.params.id, isSuper(req) ? 'Super Admin' : 'an admin').catch((e) => ({ ok: false, error: 'The group could not be made just now.', _e: String((e && e.message) || e) }));
+    if (r._e) require('../store').log('auto-group', 'make group: ' + r._e.slice(0, 120));
+    if (!r.ok) return res.status(409).json({ ok: false, error: r.error });
+    res.json({ ok: true, made: r.made, name: r.name, why: r.why || null, ...ag.queueView() });
+  });
+  // "Try now": the WhatsApp-limit pause lifted and the queue run at once (17 Dec).
+  app.post('/api/customer-groups/queue/try-now', guard, (req, res) => {
+    const r = require('../core/autoGroup').tryNow(isSuper(req) ? 'Super Admin' : 'an admin');
+    if (!r.ok) return res.status(503).json({ ok: false, error: 'Groups cannot be made from here right now.' });
+    res.json({ ok: true, ...require('../core/autoGroup').queueView() });
+  });
   app.get('/api/customer-groups/:id/members', guard, async (req, res) => {
     try {
       res.json(await gm().members(req.params.id));
@@ -498,8 +596,9 @@ function mountDashboard(app, bots = {}) {
       res.status(502).json({ error: 'The group could not be read: ' + String(e.message || e).slice(0, 120) });
     }
   });
-  app.post('/api/customer-groups/:id/members', guard, requireSuper, express.json({ limit: '4kb' }), async (req, res) => {
-    const out = await gm().add(req.params.id, (req.body || {}).phone, { by: 'dashboard' });
+  // Any signed-in admin adds (founder, 15 Dec: "make admin also able to add number in any group"); removing stays Super Admin.
+  app.post('/api/customer-groups/:id/members', guard, express.json({ limit: '4kb' }), async (req, res) => {
+    const out = await gm().add(req.params.id, (req.body || {}).phone, { by: isSuper(req) ? 'dashboard' : 'dashboard (admin)' });
     if (out.error) return res.status(400).json(out);
     res.json(await gm().members(req.params.id).catch(() => out));
   });
@@ -742,6 +841,70 @@ function mountNotify(app, bots) {
     const bot = bots && bots.customer;
     (async () => {
       for (const c of checked) if (!c.error) await ou.onPortalEvent(bot, c.ev).catch((e) => store.log('order-status-api', `order ${c.ev.order_id}: failed — ` + String((e && e.message) || e).slice(0, 150)));
+    })();
+  });
+
+  // A NEW CUSTOMER MADE ON THE DEALER PORTAL (founder, 17 Dec: "create a post api for dealer portal where portal send new
+  // customer created on dealer portal and customer information"). The order-status key. The bot knows them at once,
+  // makes their WhatsApp group and tells their agent (core/portalNewCustomer). docs/api/portal-new-customer-api.md.
+  //   POST /api/portal/new-customer  { "buyer_id": 8812, "name": "…", "mobile": "98xxxxxxxx", "gst_no": "…", … }  (or { "customers": [ … ] })
+  //   -> 200 { ok: true, results: [{ buyer_id, accepted, already?, why? }] } | 400 / 401 / 429 / 503 { ok: false, error }
+  app.post('/api/portal/new-customer', express.json({ limit: '256kb' }), (req, res) => {
+    const key = (config.portalStatus || {}).apiKey;
+    if (!key) return res.status(503).json({ ok: false, error: 'the Dealer Portal API is not switched on here' });
+    if (tooMany(req)) return res.status(429).json({ ok: false, error: 'too many wrong keys — wait 15 minutes' });
+    if (!sameSecret(req.get('x-api-key') || '', key)) {
+      missed(req);
+      return res.status(401).json({ ok: false, error: 'wrong or missing x-api-key' });
+    }
+    const body = req.body || {};
+    const list = Array.isArray(body.customers) ? body.customers : Array.isArray(body) ? body : [body];
+    if (!list.length || list.length > 50) return res.status(400).json({ ok: false, error: 'send one customer, or "customers" with 1 to 50' });
+    const nc = require('../core/portalNewCustomer');
+    const checked = list.map((x) => nc.check(x));
+    if (list.length === 1 && checked[0].error) return res.status(400).json({ ok: false, error: checked[0].error });
+    const results = checked.map((c, i) =>
+      c.error ? { buyer_id: (list[i] || {}).buyer_id || (list[i] || {}).customer_id || null, accepted: false, why: c.error } : { buyer_id: c.c.id, accepted: true, ...(nc.already(c.c.id) ? { already: true } : {}) },
+    );
+    store.log('new-customer-api', `${list.length} customer(s) — ${caller(req)}: ` + checked.map((c) => (c.error ? 'bad (' + c.error + ')' : `${c.c.id} ${c.c.name}`)).join(', ').slice(0, 300));
+    res.json({ ok: true, results });
+    // After the answer: the portal never waits for WhatsApp.
+    const bot = bots && bots.customer;
+    (async () => {
+      for (const c of checked) if (!c.error) await nc.onNew(bot, c.c).catch((e) => store.log('new-customer-api', `${c.c.id}: failed — ` + String((e && e.message) || e).slice(0, 120)));
+    })();
+  });
+
+  // A SALES AGENT'S SHOP VISIT (founder, 21 Dec: "Based on checkOut msg we will send to customer appropriate msg to
+  // customer group ... write a post api for dealer portal"). The order-status key. A check-in is kept; at check-out the
+  // agent's notes are read and one short message goes to the customer's group (core/visitNotice).
+  // docs/api/portal-visit-api.md.
+  //   POST /api/portal/visit  { "event": "check_out", "visit_id": "…", "buyer_id": 8812, "customer_mobile": "…",
+  //                             "check_out_at": "2026-12-16T12:40:00", "communication": ["Payment Monday ko", "No order"] }
+  //   -> 200 { ok: true, results: [{ visit_id, accepted, already?, why? }] } | 400 / 401 / 429 / 503 { ok: false, error }
+  app.post('/api/portal/visit', express.json({ limit: '64kb' }), (req, res) => {
+    const key = (config.portalStatus || {}).apiKey;
+    if (!key) return res.status(503).json({ ok: false, error: 'the Dealer Portal API is not switched on here' });
+    if (tooMany(req)) return res.status(429).json({ ok: false, error: 'too many wrong keys — wait 15 minutes' });
+    if (!sameSecret(req.get('x-api-key') || '', key)) {
+      missed(req);
+      return res.status(401).json({ ok: false, error: 'wrong or missing x-api-key' });
+    }
+    const body = req.body || {};
+    const list = Array.isArray(body.visits) ? body.visits : Array.isArray(body) ? body : [body];
+    if (!list.length || list.length > 50) return res.status(400).json({ ok: false, error: 'send one visit, or "visits" with 1 to 50' });
+    const vn = require('../core/visitNotice');
+    const checked = list.map((x) => vn.check(x));
+    if (list.length === 1 && checked[0].error) return res.status(400).json({ ok: false, error: checked[0].error });
+    const results = checked.map((c, i) =>
+      c.error ? { visit_id: (list[i] || {}).visit_id || null, accepted: false, why: c.error } : { visit_id: c.ev.visitId, accepted: true, ...(c.ev.event === 'check_out' && vn.already(c.ev) ? { already: true } : {}) },
+    );
+    store.log('visit-api', `${list.length} visit(s) — ${caller(req)}: ` + checked.map((c) => (c.error ? 'bad (' + c.error + ')' : `${c.ev.event} ${c.ev.customer || c.ev.buyerId || c.ev.mobile}`)).join(', ').slice(0, 300));
+    res.json({ ok: true, results });
+    // After the answer: the portal never waits for WhatsApp.
+    const bot = bots && bots.customer;
+    (async () => {
+      for (const c of checked) if (!c.error) await vn.onEvent(bot, c.ev).catch((e) => store.log('visit-api', `${c.ev.key}: failed — ` + String((e && e.message) || e).slice(0, 120)));
     })();
   });
 

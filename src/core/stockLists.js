@@ -109,7 +109,9 @@ async function brandPdf(brand, rows, { date, warehouses }) {
 // One mail's CSV text(s) -> the PDFs and the index. -> { brands, rows }
 async function build(csvTexts, { mailId = null, date = null, subject = null, fileName = null, mailAt = null } = {}) {
   const rows = [];
-  for (const t of csvTexts) for (const r of parseCsv(t)) if (r.part_no && r.brand && Number(r.quantity) > 0) rows.push(r);
+  // A part always shown out of stock (core/forcedOutOfStock, founder, 16 Dec) is left out of the brand lists.
+  const forced = require('./forcedOutOfStock').isForced;
+  for (const t of csvTexts) for (const r of parseCsv(t)) if (r.part_no && r.brand && Number(r.quantity) > 0 && !forced(r.part_no)) rows.push(r);
   if (!rows.length) throw new Error('no stock rows in the attachment');
   const day = date || (String(subject || '').match(/\d{4}-\d{2}-\d{2}/) || [])[0] || new Date().toISOString().slice(0, 10);
   const byBrand = new Map();

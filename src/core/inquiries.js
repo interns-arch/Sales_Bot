@@ -57,7 +57,7 @@ function keyFor(item, partNo) {
 
 // Record one requested line and how we answered it.
 //   outcome: 'available' | 'partial' | 'na' | 'unknown'
-function record({ item, partNo, qty, customer, chatId, outcome, available, forCustomer, partName }) {
+function record({ item, partNo, qty, customer, chatId, outcome, available, forCustomer, partName, countOnly }) {
   const row = {
     id: 'INQ-' + store.nextSeq('inquiry'),
     key: keyFor(item, partNo),
@@ -71,6 +71,8 @@ function record({ item, partNo, qty, customer, chatId, outcome, available, forCu
     // The customer an agent was working on when they asked (core/restockWatch tells them).
     ...(forCustomer ? { forCustomer: String(forCustomer) } : {}),
     ...(partName ? { partName: String(partName) } : {}),
+    // Kept for the reports only: no "it has come" message from it (core/restockWatch).
+    ...(countOnly ? { countOnly: true } : {}),
     at: new Date().toISOString(),
   };
   bucket().push(row);
@@ -132,6 +134,47 @@ function recordMany(lines, { customer, chatId }) {
   );
 }
 
+// ASKED BY BEING ORDERED OR LOOKED UP (founder, 19 Dec: "Fix the counting"; live, "Arvm001605 1pc" and "61170M78T00"
+// were answered and never kept, so the day's report showed 0). A part that goes straight into the cart, or whose details
+// are shown, was asked for as much as one whose stock was asked. Kept once a day for a chat, the customer it is for and
+// the part; again only when the answer changed (1 in stock, then 10 and only part of them). For counting only: the "it
+// has come" messages stay as they were. An admin looking a part up with no customer chosen is not an enquiry. Never throws.
+function recordAsked(lines, { customer, chatId } = {}) {
+  try {
+    const list = (lines || []).filter((l) => l && (l.partNo || l.item));
+    if (!list.length) return [];
+    const on = chatId ? require('./salesOrder').activeCustomer(chatId) : null;
+    const forCustomer = (on && on.name) || null;
+    const phone = store.normPhone(customer) || null;
+    if (!forCustomer && phone && !/@whapi|@sensibot|@g\.us|^wag-|^sbg-/.test(String(chatId || ''))) {
+      const cfg = require('../config');
+      if ([...(cfg.adminNumbers || []), cfg.escalationNumber, cfg.voiceEscalationNumber].filter(Boolean).some((p) => store.normPhone(p) === phone)) return [];
+    }
+    const { start } = require('./dailyApprovalReport').today();
+    const last = new Map(); // part -> today's last answer in this chat, for this customer
+    const all = bucket();
+    for (let i = all.length - 1; i >= 0; i--) {
+      const r = all[i];
+      if (!(Date.parse(r.at) >= start.getTime())) break;
+      if (r.chatId !== (chatId || null) || (r.forCustomer || null) !== forCustomer) continue;
+      for (const k of [keyFor(r.partNo), keyFor(r.item)]) if (k && !last.has(k)) last.set(k, r.outcome);
+    }
+    const out = [];
+    for (const l of list) {
+      const outcome = l.source === 'unavailable' ? 'na' : !l.source || l.source === 'unknown' || l.source === 'unidentified' ? 'unknown' : l.partial ? 'partial' : 'available';
+      const keys = [keyFor(l.partNo), keyFor(l.item)].filter(Boolean);
+      const was = keys.map((k) => last.get(k)).find(Boolean);
+      if (was && (was === outcome || outcome === 'unknown')) continue;
+      for (const k of keys) last.set(k, outcome);
+      out.push(record({ item: l.requested || l.item, partNo: l.partNo, qty: l.qty, customer, chatId, outcome, available: l.available, forCustomer, partName: l.partName || l.name || null, countOnly: true }));
+    }
+    return out;
+  } catch (e) {
+    store.log('inquiry', 'ask not kept: ' + String((e && e.message) || e).slice(0, 80));
+    return [];
+  }
+}
+
 // Everything we said no to, grouped by part, most-demanded first.
 // `sinceDays` defaults to 30 — the window the founder reviews.
 function lostSales(sinceDays = 30) {
@@ -180,4 +223,4 @@ function recent(limit = 100) {
   return [...bucket()].reverse().slice(0, limit);
 }
 
-module.exports = { record, recordMany, lostSales, lostSalesMessage, recent, archived };
+module.exports = { record, recordMany, recordAsked, lostSales, lostSalesMessage, recent, archived };

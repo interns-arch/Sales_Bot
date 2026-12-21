@@ -316,11 +316,15 @@ async function respond(chatId, message, phone, opts = {}) {
   const history = conversation.recent(chatId, 12);
   const style = conversation.styleOf(chatId, body);
   const name = knownName(phone);
+  // EARLIER CONVERSATIONS AND THEIR PROFILE (core/memory, 17 Dec).
+  const remembered = await require('./memory').block(chatId, { phone, said: body });
   const user =
     `Language the customer writes in: ${style.language === 'hi' ? 'Hinglish' : 'English'}\n` +
     `Tone: ${style.formality}\n` +
     (name ? `Customer's name: ${name}\n` : '') +
+    (require('./sheetJobs').brief(chatId) ? `What we just sent them: ${require('./sheetJobs').brief(chatId)}\n` : '') +
     '\n' +
+    remembered +
     (history ? `Conversation so far:\n${history}\n\n` : '') +
     `Their new message:\n${body}`;
 

@@ -229,6 +229,79 @@ const t = (en, hi) => hi || en;
   await call('dicsount set krna hai', { action: 'start' });
   out = await call('part wise', { action: 'answer', answer: 'part wise' });
   check('just "part wise" -> the form goes on step by step', !out.quick && discountSetup.get(chatId) && discountSetup.get(chatId).step !== 'confirm', out);
+
+  // ---- RONAK, 15 Dec 16:41–16:52 IST (founder: "check ronak msg log why bot unable to find part and set discount") ----
+  console.log('\nRonak, 15 Dec: MRP, a part by name, the time said earlier, a made-up example');
+  bot.isOwnTeam = () => true;
+  reset();
+  const realResolve = availability.resolve;
+  const realMrp = bot.mrpOf;
+  availability.resolve = async ([x]) => {
+    const s2 = String(x.item).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (s2 === 'CT5W30SS50L') return [{ partNo: 'CT5W30SS50L', name: 'Car Engine Oil 5w30 50L', source: 'portal', mrp: 27958 }];
+    if (s2 === 'MF390300ML32') return [{ partNo: 'MF390300ML32', name: 'Motor Flush 300 Ml Abro', source: 'portal', mrp: 180 }];
+    return realResolve([x]);
+  };
+  bot.mrpOf = async () => null; // the price call fails, as live at 16:44
+  out = await call('*CT5W30SS50L* es part ko 13000 ka sale rate krna hai 30 days ke liye', { action: 'quick', kind: 'part', target: 'CT5W30SS50L', salePrice: 13000, duration: '30 days' });
+  check('the price call fails: the MRP the part search gave is used -> the card, ₹13,000 = 53.5%, 30 days', out.quick && discountSetup.get(chatId) && discountSetup.get(chatId).step === 'confirm' && Math.abs(discountSetup.get(chatId).draft.value - 53.5) < 0.1 && discountSetup.get(chatId).draft.days === 30, out);
+  bot.mrpOf = realMrp;
+  reset();
+  const realSearch = portal.searchByName;
+  portal.searchByName = async (q) => {
+    const all = [
+      { partNo: 'MF390300ML32', name: 'Motor Flush| 300 Ml | | Abro |' },
+      { partNo: 'MF390443ML24', name: 'Motor Flush| 443 Ml | | Abro |' },
+      { partNo: '61159B9P00', name: 'Engine Flush| Veedol | Gunk 50ml' },
+      { partNo: 'PVCAB3017X6480BLACK', name: 'Black Tape| Pvc Insulation Tape | | Abro |' },
+    ];
+    const w = String(q).toLowerCase();
+    return { top: all.filter((x) => w.split(/\s+/).every((y) => (x.name + x.partNo).toLowerCase().includes(y))) };
+  };
+  out = await call('abro engine flush iska sale rate 50 rkhna hai 30 days ke liye', { action: 'quick', kind: 'part', target: 'abro engine flush', salePrice: 50, duration: '30 days' });
+  check('a part named, not numbered: not taken, the closest parts offered (both Abro Motor Flush first)', out.quick === false && Array.isArray(out.partOptions) && out.partOptions.slice(0, 2).map((x) => x.partNo).join(',') === 'MF390300ML32,MF390443ML24' && out.partOptions[0].name === 'Motor Flush · 300 Ml · Abro' && /numbered list/.test(out.next || ''), out);
+  const cv = require('../src/core/conversation');
+  cv.record(chatId, 'customer', 'abro engine flush iska sale rate 50 rkhna hai 30 days ke liye', 'Ronak');
+  out = await call('1', { action: 'quick', kind: 'part', target: 'MF390300ML32', salePrice: 50, duration: '30 days' });
+  check('...he picks 1: the card at ₹50, and the "30 days" he said a minute before is taken (not asked again)', out.quick && discountSetup.get(chatId).step === 'confirm' && discountSetup.get(chatId).draft.days === 30, out);
+  reset();
+  cv.clear && cv.clear(chatId);
+  cv.record(chatId, 'customer', 'abro engine flush iska sale rate 50 rkhna hai', 'Ronak'); // the ₹50 his, no time said
+  out = await call('1', { action: 'quick', kind: 'part', target: 'MF390300ML32', salePrice: 50, duration: '30 days' });
+  check('...a "30 days" he never wrote is still asked', out.quick && discountSetup.get(chatId).step === 'duration', out);
+  reset();
+  cv.clear && cv.clear(chatId);
+  out = await call('1', { action: 'quick', kind: 'part', target: 'MF390300ML32', salePrice: 13000 });
+  check('a ₹ price he never wrote (another chat\'s 13000): refused, nothing shown', out.quick === false && /not a figure they wrote/.test(out.why || '') && !discountSetup.get(chatId), out);
+  out = await call('maruti 8 percent', { action: 'quick', kind: 'brand', target: 'maruti', percent: 8, duration: '30 days' });
+  check('...a % he did write is taken', out.quick !== false || !/not a figure/.test(out.why || ''), out);
+  portal.searchByName = realSearch;
+  availability.resolve = realResolve;
+  reset();
+  const staffMod = require('../src/agent/staff');
+  const ex = 'Discount kis brand ya part number par set karna hai aur kitna percent ya price rakhna hai? (Jaise: "16510M68K10 pe 5%")';
+  check('a made-up example in brackets is taken out, the question stays', staffMod._withoutInvented(ex, [], 'disount set krna hai') === 'Discount kis brand ya part number par set karna hai aur kitna percent ya price rakhna hai?', staffMod._withoutInvented(ex, [], 'disount set krna hai'));
+  check('a reply that is all made-up figures comes out empty (the old fallback, as before)', staffMod._withoutInvented('Rate ₹4500 hai. Stock 20 hai.', [], 'x') === '');
+  check('a figure a tool gave stays', staffMod._withoutInvented('Rate ₹4500 hai.', ['4500'], 'x') === 'Rate ₹4500 hai.');
+  // ---- THE TWO REAL-MODEL FAILURES OF 15 DEC (cases 4 and 5), as the model's tool calls ----
+  console.log('\nReal-model cases 4 and 5, offline');
+  reset();
+  const turnOf = (body) => { const cfg = { bot, chatId, phone: '919217030415', message: { id: 'w' + ++turn, body } }; return async (args) => JSON.parse(await dsTool.invoke(args, { configurable: cfg })); };
+  // Case 4: "bosch 8%" sent while the account was being picked; the model picks the account, then answers again.
+  discountSetup.save(chatId, { step: 'type', row, customer: row.name, accountId: 50, dealerId: 498, draft: {}, lastAsked: 'Brand wise ya Part wise?' });
+  let t4 = turnOf('bosch 8%');
+  await t4({ action: 'answer', answer: '2' });
+  discountSetup.save(chatId, { ...discountSetup.get(chatId), step: 'type', draft: {}, lastAsked: 'Brand wise ya Part wise?' }); // the pick took us here
+  out = await t4({ action: 'answer', answer: 'brand' });
+  st = discountSetup.get(chatId);
+  check('case 4: "bosch 8%" after the account pick, same turn: their words go to the form — BOSCH 8%, next question', st && st.draft.target === 'BOSCH' && st.draft.value === 8 && st.step !== 'type', { out, st: st && { step: st.step, d: st.draft } });
+  // Case 5: "discount lagana hai goodwill motors" — the model calls quick with a brand they never named.
+  reset();
+  tools._found.set(chatId, { rows: [row], chosen: row, at: Date.now() });
+  const t5 = turnOf('discount lagana hai goodwill motors');
+  out = await t5({ action: 'quick', kind: 'brand', target: 'Maruti', percent: 5 });
+  check('case 5: a brand and % they never wrote ("Maruti", 5%): refused, no card', out.quick === false && /not a brand or part they wrote|not a figure they wrote/.test(out.why || '') && !discountSetup.get(chatId), out);
+
   salesOrder.activeCustomer = realActive;
 
   console.log(`\n${pass} passed, ${fail} failed`);

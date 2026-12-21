@@ -499,16 +499,32 @@ async function apiCall(method, urlPath, body, retry = true, as = 'sales', timeou
   try {
     // A full URL is used as it is: a few portal routes sit outside /api/v1
     // (GET /api/orders/track/{id}).
-    res = await require('../wa/pyTrace').withStep('api', () => fetch(/^https?:\/\//.test(urlPath) ? urlPath : dp.baseUrl + urlPath, {
-      method,
-      headers: {
-        ...cfHeaders(),
-        'Content-Type': 'application/json',
-        Authorization: 'Bearer ' + s.token,
-      },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(timeoutMs || dp.timeoutMs),
-    }));
+    // A REDIRECT KEEPS THE LOGIN (15 Dec, live: POST /finance/approval-requests answered 307 to http://…/ — fetch follows
+    // it as another origin and drops Authorization, so the portal said "Bearer token is required."). Followed here, once,
+    // on the same host and always over https, with the same headers and body.
+    const go = (url) =>
+      fetch(url, {
+        method,
+        redirect: 'manual',
+        headers: {
+          ...cfHeaders(),
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + s.token,
+        },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(timeoutMs || dp.timeoutMs),
+      });
+    const first = /^https?:\/\//.test(urlPath) ? urlPath : dp.baseUrl + urlPath;
+    res = await require('../wa/pyTrace').withStep('api', async () => {
+      const r = await go(first);
+      const loc = [301, 302, 303, 307, 308].includes(r.status) && r.headers.get('location');
+      if (!loc) return r;
+      const to = new URL(loc, first);
+      const from = new URL(first);
+      if (to.host !== from.host) return r;
+      to.protocol = from.protocol;
+      return go(to.toString());
+    });
   } catch (fetchErr) {
     measure(false, /abort|timeout/i.test(String(fetchErr && fetchErr.message)) ? 'timeout' : 'network');
     // Network error during a token refresh window — serve from cache if warm.
@@ -639,7 +655,12 @@ const GST_INDEX_TTL_MS = 6 * 60 * 60 * 1000;
 // already a customer's: a GSTIN missing from an old list is still "could not check", never "free".
 const gstIndexFile = () => require('path').join(config.dataDir, 'gst-index.json');
 const gstIndex = {
-  map: null, // GSTIN -> customer name
+  map: null, // GSTIN -> customer name (or, for a vendor's GSTIN, the vendor's name)
+  // OUR VENDORS' GSTINs (founder, 19 Dec: PARNAMI ENTERPRISES, WA-MXPTO9LG — its GSTIN is our supplier's, vendor CT_PE,
+  // and the portal refused the customer five times with "GST Number already exists" while the bot, reading only the
+  // customer list, found nobody). A vendor's GSTIN cannot be opened as a customer until the portal team marks that
+  // vendor a customer too.
+  vendors: new Set(),
   at: 0,
   building: null,
   saved: undefined, // the list on disk: Map | null
@@ -655,7 +676,7 @@ const gstIndex = {
     if (this.saved === undefined) {
       try {
         const j = JSON.parse(require('fs').readFileSync(gstIndexFile(), 'utf8'));
-        this.saved = { map: new Map(j.entries || []), at: Number(j.at) || 0 };
+        this.saved = { map: new Map(j.entries || []), at: Number(j.at) || 0, vendors: new Set(j.vendors || []) };
       } catch (_) {
         this.saved = null;
       }
@@ -677,18 +698,34 @@ const gstIndex = {
           const g = String((r && r.gst_no) || '').trim().toUpperCase();
           if (g && g !== 'NULL') map.set(g, r.name || null);
         }
+        // The vendors (847 rows, one quick read): a GSTIN that is a vendor's and not a customer's.
+        const vendors = new Set();
+        try {
+          const vd = await api('GET', '/users/vendors/list', null, true, 'admin', 120000);
+          const vrows = Array.isArray(vd) ? vd : (vd && (vd.items || vd.data || vd.results)) || [];
+          for (const r of vrows) {
+            const g = String((r && r.gst_no) || '').trim().toUpperCase();
+            if (!g || g === 'NULL' || map.has(g)) continue;
+            map.set(g, r.name || null);
+            vendors.add(g);
+          }
+        } catch (e) {
+          // Without it a vendor's GSTIN is only missed, as before: the customer GSTINs still answer.
+          store.log('portal', 'vendor GSTINs not read: ' + String((e && e.message) || e).slice(0, 100));
+        }
+        this.vendors = vendors;
         this.map = map;
         this.at = Date.now();
         try {
           const fs = require('fs');
           fs.mkdirSync(require('path').dirname(gstIndexFile()), { recursive: true });
-          fs.writeFileSync(gstIndexFile() + '.tmp', JSON.stringify({ at: this.at, entries: [...map.entries()] }));
+          fs.writeFileSync(gstIndexFile() + '.tmp', JSON.stringify({ at: this.at, entries: [...map.entries()], vendors: [...vendors] }));
           fs.renameSync(gstIndexFile() + '.tmp', gstIndexFile());
-          this.saved = { map, at: this.at };
+          this.saved = { map, at: this.at, vendors };
         } catch (e) {
           store.log('portal', 'GSTIN index not saved to disk: ' + String((e && e.message) || e).slice(0, 80));
         }
-        store.log('portal', `GSTIN index built: ${map.size} GSTIN(s) from ${rows.length} customer(s) in ${((Date.now() - t0) / 1000).toFixed(0)}s`);
+        store.log('portal', `GSTIN index built: ${map.size} GSTIN(s) from ${rows.length} customer(s) and ${vendors.size} vendor GSTIN(s) in ${((Date.now() - t0) / 1000).toFixed(0)}s`);
         // The same 85-second read gives every customer's AGENT (group_name,
         // "Agent Jagdish- 8700390286"): kept for the agent-wise reports
         // (core/agentMap) instead of reading the list a second time.
@@ -1789,6 +1826,7 @@ module.exports = {
   },
   _punchIdentity: (order) => punchIdentity(order),
   _brake: brake,
+  _api: (...a) => api(...a),
   // THE PORTAL IS BACK: stock checks go again at once (core/portalQueue, on its down -> up; founder, 5 Dec).
   liftBrake: () => {
     if (brake.step >= 0 || brake.fails) brakeAnswer();
@@ -1837,16 +1875,28 @@ module.exports = {
   async gstTakenNow(gstNo) {
     const g = String(gstNo || '').toUpperCase();
     if (!g) return { dup: false };
-    if (isMock()) return (mockDuplicates.find((d) => String(d.gstNo || '').toUpperCase() === g) ? { dup: true, name: (mockDuplicates.find((d) => String(d.gstNo || '').toUpperCase() === g) || {}).name || null } : { dup: false });
+    if (isMock()) {
+      const d = mockDuplicates.find((x) => String(x.gstNo || '').toUpperCase() === g);
+      return d ? { dup: true, name: d.name || null, vendor: !!d.vendor } : { dup: false };
+    }
     let idx = gstIndex.ready();
     if (!idx) idx = await Promise.race([gstIndex.refresh(), new Promise((r) => setTimeout(() => r(null), 60000))]).catch(() => null);
     if (!idx) {
       const old = gstIndex.lastGood();
       const hit = old && old.map.get(g);
-      return hit ? { dup: true, name: hit, fromSavedList: old.at } : { dup: null };
+      return hit ? { dup: true, name: hit, fromSavedList: old.at, vendor: !!(old.vendors && old.vendors.has(g)) } : { dup: null };
     }
     const hit = idx.get(g);
-    return hit ? { dup: true, name: hit } : { dup: false };
+    return hit ? { dup: true, name: hit, vendor: gstIndex.vendors.has(g) } : { dup: false };
+  },
+  // Is this GSTIN one of our vendors' (not a customer's), as the last list read says? Never waits: false when unknown.
+  gstIsVendor(gstNo) {
+    const g = String(gstNo || '').toUpperCase();
+    if (!g) return false;
+    if (isMock()) return !!mockDuplicates.find((d) => d.vendor && String(d.gstNo || '').toUpperCase() === g);
+    if (gstIndex.map) return gstIndex.vendors.has(g);
+    const old = gstIndex.lastGood();
+    return !!(old && old.vendors && old.vendors.has(g));
   },
   _setGstIndex: (pairs) => { gstIndex.map = new Map(pairs || []); gstIndex.at = Date.now(); },
   _setMockOrderLines: (id, lines) => mockOrderLines.set(String(id), lines),
@@ -1950,7 +2000,10 @@ module.exports = {
     const path = asApprovalRequest
       ? '/finance/approval-requests/customer-creation'
       : '/users/customer/create';
-    const data = await api('POST', path, body, true, 'admin');
+    // NEVER WAITS FOR EVER (18 Dec, live, WA-MXRI18YG DELTA INDUSTRIES: the portal made the account in a second, its
+    // answer was never read to the end, and the approval hung). Cut off as a timeout; customerBot then looks whether
+    // the account is there.
+    const data = await slotDeadline(api('POST', path, body, true, 'admin'), 'customer create', dp.timeoutMs);
     store.log('portal', `customer created: "${fields.name}" (${fields.username})`);
     return {
       accountId: data.account_id || data.id || data.dealer_id || null,
@@ -2364,7 +2417,9 @@ module.exports = {
   async requestLossApproval({ dealerId, userId, reason, remarks, lines, as = 'sales', orderPayload = null }) {
     if (isMock()) return { mock: true, request_number: 'MOCK-LOSS-1', status: 'PENDING', as, withPayload: Boolean(orderPayload) };
     const body = { dealer_id: Number(dealerId), ...(userId ? { user_id: Number(userId) } : {}), reason: reason || 'Loss Billing detected', remarks: remarks || '', lines, ...(orderPayload ? { order_payload: orderPayload } : {}) };
-    return api('POST', '/finance/approval-requests', body, false, as || 'sales');
+    // WITH THE SLASH (15 Dec, live: ORD-2633 refused 4 times, "Bearer token is required."). Without it the portal answers
+    // 307 to http://…/approval-requests/ and a redirect to another scheme drops the Authorization header.
+    return api('POST', '/finance/approval-requests/', body, false, as || 'sales');
   },
   // Whose login an order goes on (punchIdentity): { as, userId, actorUserId }.
   async identityFor(order) {
@@ -3000,7 +3055,7 @@ module.exports = {
       );
       if (hit) {
         const field = hit.phone === String(phone) ? 'phone' : 'gstNo';
-        return { dup: true, field, name: hit.name || null, unchecked: email ? ['email'] : [] };
+        return { dup: true, field, name: hit.name || null, vendor: field === 'gstNo' && !!hit.vendor, unchecked: email ? ['email'] : [] };
       }
       return { dup: false, unchecked: email ? ['email'] : [] };
     }
@@ -3049,11 +3104,11 @@ module.exports = {
         gstIndex.refresh();
         const old = gstIndex.lastGood();
         const hit = old && old.map.get(String(gstNo).toUpperCase());
-        if (hit) return { dup: true, field: 'gstNo', name: hit, fromSavedList: old.at, unchecked };
+        if (hit) return { dup: true, field: 'gstNo', name: hit, fromSavedList: old.at, vendor: !!(old.vendors && old.vendors.has(String(gstNo).toUpperCase())), unchecked };
         unchecked.push('gstNo');
       } else {
         const hit = idx.get(String(gstNo).toUpperCase());
-        if (hit) return { dup: true, field: 'gstNo', name: hit, unchecked };
+        if (hit) return { dup: true, field: 'gstNo', name: hit, vendor: gstIndex.vendors.has(String(gstNo).toUpperCase()), unchecked };
       }
     }
 
@@ -3654,3 +3709,6 @@ function advanceBody(adv, terms = {}) {
   if (adv.actorUserId) body.actor_user_id = Number(adv.actorUserId);
   return body;
 }
+
+// PARTS ALWAYS SHOWN OUT OF STOCK (core/forcedOutOfStock; founder, 16 Dec): analyze, commercialAnalyze and searchByName.
+require('../core/forcedOutOfStock').wrap(module.exports);

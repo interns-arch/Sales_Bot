@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Dealer Orders</title><link rel="stylesheet" href="/console.css">
+  <script src="/console.js" defer></script>
+</head>
+<body><main>
+  <header><div><div class="eyebrow" id="dealer">Dealer</div><h1>Dealer Orders</h1></div><button id="refresh">Refresh</button></header>
+  <div id="notice" role="status" aria-live="polite"></div>
+  <section class="controls">
+    <form id="onboard"><label for="number">Dealer bot number</label><div class="field"><input id="number" type="tel" required placeholder="+91"><button>Add number</button></div></form>
+    <form id="stock"><label for="file">Daily stock CSV</label><div class="field"><input id="file" type="file" accept=".csv,text/csv" required><button>Upload stock</button></div><output id="stock-status"></output></form>
+  </section>
+  <section><h2>Order queue</h2><div id="orders"></div></section>
+  <section id="delivery-issues" hidden><h2>Delivery exceptions</h2><ul id="failed"></ul></section>
+</main></body>
+</html>

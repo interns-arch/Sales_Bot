@@ -9,6 +9,7 @@ data/
 .env.bak2
 .env.*
 !.env.example
+!.env.dealer.example
 
 # Local scratch / API dumps — these contain REAL Dealer Portal tokens and
 # login responses. Never commit them.

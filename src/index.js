@@ -1,4 +1,11 @@
 'use strict';
+if (String(process.env.DEALER_BOT_ENABLED || '').toLowerCase() === 'true') {
+  require('./dealerMode/server').start().catch((error) => {
+    console.error('Dealer bot startup failed:', error.message);
+    process.exitCode = 1;
+  });
+  return;
+}
 // Cartrends AutoFlow — entrypoint.
 //
 // CURRENT SCOPE: the customer/sales bot only. It reads availability from the

@@ -1,0 +1,14 @@
+services:
+  dealer-sales-bot:
+    build: .
+    command: ["node", "src/index.js"]
+    restart: unless-stopped
+    env_file: .env.dealer
+    environment:
+      DEALER_BOT_ENABLED: "true"
+      DEALER_BOT_HOST: "0.0.0.0"
+      DEALER_BOT_PORT: "3020"
+    ports:
+      - "127.0.0.1:${DEALER_BOT_HOST_PORT:-3020}:3020"
+    mem_limit: 512m
+    cpus: 0.5
